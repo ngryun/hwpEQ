@@ -3,6 +3,7 @@
 // ═══════════════════════════════════════════════════════════
 (function() {
   const svg = document.getElementById('sakura-canvas');
+  const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
   const NS = 'http://www.w3.org/2000/svg';
   let W = window.innerWidth, H = window.innerHeight;
   let mouseX = W / 2, mouseY = H / 2;
@@ -114,6 +115,7 @@
     });
   }
 
+  let frameId;
   let time = 0;
   function animate() {
     time += 0.016;
@@ -209,7 +211,14 @@
       );
     }
 
-    requestAnimationFrame(animate);
+    frameId = requestAnimationFrame(animate);
   }
-  animate();
+
+  function updateMotion() {
+    cancelAnimationFrame(frameId);
+    svg.style.display = motionPreference.matches ? 'none' : '';
+    if (!motionPreference.matches) animate();
+  }
+  motionPreference.addEventListener('change', updateMotion);
+  updateMotion();
 })();

@@ -1,7 +1,9 @@
 // ═══════════════════════════════════════════════════════════
 // App Logic (UI & Event Handling)
 // ═══════════════════════════════════════════════════════════
-let mode = 'latex2hwp';
+// Keep drafts separate in this tab. Switching directions never overwrites the original.
+let mode;
+const drafts = { latex2hwp: '', hwp2latex: '' };
 
 const inputArea = document.getElementById('input-area');
 const outputArea = document.getElementById('output-area');
@@ -13,78 +15,100 @@ const convertBtn = document.getElementById('convert-btn');
 const exampleChips = document.getElementById('example-chips');
 const copyImageBtn = document.getElementById('copy-image');
 
-const examples = {
-  hwp2latex: [
-    { label: 'x^2 + y^2', value: 'x^2 + y^2' },
-    { label: 'y^2 over z', value: 'y^2 over z' },
-    { label: 'a sinx', value: 'a sinx' },
-    { label: 'int_1^2 {x^3}', value: 'int_1^2 {x^3}' },
-    { label: 'sqrt {a + b}', value: 'sqrt {a + b}' },
-    { label: 'sum_1^n {k^2}', value: 'sum_1^n {k^2}' },
-    { label: 'pmatrix{1 & 2 # 3 & 4}', value: 'pmatrix{1 & 2 # 3 & 4}' },
-    { label: 'bmatrix{lcol{a # c} rcol{b # d}}', value: 'bmatrix{lcol{a # c} rcol{b # d}}' },
-  ],
-  latex2hwp: [
-    { label: 'x^{2} + y^{2}', value: 'x^{2} + y^{2}' },
-    { label: '\\frac{y^2}{z}', value: '\\frac{y^2}{z}' },
-    { label: 'a \\sin x', value: 'a \\sin x' },
-    { label: '\\int_{1}^{2} {x^3}', value: '\\int_{1}^{2} {x^3}' },
-    { label: '\\sqrt{a + b}', value: '\\sqrt{a + b}' },
-    { label: '\\sum_{1}^{n} {k^2}', value: '\\sum_{1}^{n} {k^2}' },
-    { label: '\\begin{cases} x=1 \\\\ y=2 \\end{cases}', value: '\\begin{cases} x=1 \\\\ y=2 \\end{cases}' },
-    { label: '\\left[\\begin{array}{lr} a & b \\\\ c & d \\end{array}\\right]', value: '\\left[\\begin{array}{lr} a & b \\\\ c & d \\end{array}\\right]' },
-  ]
-};
+const copyInputBtn = document.getElementById('copy-input');
+const copyOutputBtn = document.getElementById('copy-output');
+const clearInputBtn = document.getElementById('clear-input');
+const copyStatus = document.getElementById('copy-status');
 
-function setMode(m) {
-  mode = m;
-  modeBtns.forEach(b => b.classList.toggle('active', b.dataset.mode === m));
-  if (m === 'hwp2latex') { inputLabel.textContent = 'HWP Equation'; outputLabel.textContent = 'LaTeX'; inputArea.placeholder = 'x times 3 + y^2 over z'; }
-  else { inputLabel.textContent = 'LaTeX'; outputLabel.textContent = 'HWP Equation'; inputArea.placeholder = '\\frac{y^2}{z} + \\int_{1}^{2} {x^3}'; }
-  inputArea.value = ''; outputArea.value = ''; preview.innerHTML = '';
-  updateImageCopyButton();
+const examples = [
+  { name: '다항식', latex: 'x^{2} + y^{2}', hwp: 'x^2 + y^2' },
+  { name: '분수', latex: '\\frac{y^2}{z}', hwp: 'y^2 over z' },
+  { name: '삼각함수', latex: 'a \\sin x', hwp: 'a sinx' },
+  { name: '정적분', latex: '\\int_1^2 x^3\\,dx', hwp: 'int_1^2 {x^3} ` dx' },
+  { name: '제곱근', latex: '\\sqrt{a + b}', hwp: 'sqrt {a + b}' },
+  { name: '합', latex: '\\sum_{k=1}^{n} k^2', hwp: 'sum_{k=1}^n k^2' },
+  { name: '연립방정식', latex: '\\begin{cases} x+y=3 \\\\ x-y=1 \\end{cases}', hwp: 'cases{x+y=3 # x-y=1}' },
+  { name: '행렬', latex: '\\left[\\begin{array}{lr} a & b \\\\ c & d \\end{array}\\right]', hwp: 'bmatrix{lcol{a # c} rcol{b # d}}' },
+];
+
+function setMode(nextMode) {
+  if (mode === nextMode) return;
+  if (mode) drafts[mode] = inputArea.value;
+  mode = nextMode;
+  modeBtns.forEach(btn => {
+    const active = btn.dataset.mode === mode;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+  const fromHwp = mode === 'hwp2latex';
+  inputLabel.textContent = fromHwp ? 'HWP 입력' : 'LaTeX 입력';
+  outputLabel.textContent = fromHwp ? 'LaTeX 결과' : 'HWP 결과';
+  inputArea.placeholder = fromHwp ? 'x times 3 + y^2 over z' : '\\frac{y^2}{z} + \\int_{1}^{2} {x^3}';
+  inputArea.value = drafts[mode];
   renderExamples();
+  convert();
 }
 
 function renderExamples() {
-  exampleChips.innerHTML = '';
-  for (const ex of examples[mode]) {
+  exampleChips.replaceChildren();
+  for (const ex of examples) {
+    const value = mode === 'hwp2latex' ? ex.hwp : ex.latex;
     const chip = document.createElement('button');
     chip.className = 'example-chip';
-    chip.textContent = ex.label;
-    chip.addEventListener('click', () => { inputArea.value = ex.value; convert(); });
+    chip.title = value;
+    chip.setAttribute('aria-label', ex.name + ' 예제 입력');
+    const name = document.createElement('span');
+    name.textContent = ex.name;
+    chip.appendChild(name);
+    if (window.katex) {
+      const formula = document.createElement('span');
+      katex.render(ex.latex, formula, { throwOnError: false });
+      chip.appendChild(formula);
+    }
+    chip.addEventListener('click', () => {
+      inputArea.value = value;
+      convert();
+      inputArea.focus();
+    });
     exampleChips.appendChild(chip);
   }
 }
 
-function stripDollarSigns(s) {
-  return s.replace(/^\$\$?/, '').replace(/\$\$?$/, '').trim();
-}
-
 function convert() {
-  let input = inputArea.value.trim();
-  if (!input) { outputArea.value = ''; preview.innerHTML = ''; updateImageCopyButton(); return; }
-  if (mode === 'latex2hwp') input = stripDollarSigns(input);
+  const input = inputArea.value.trim();
+  copyStatus.textContent = '';
+  clearInputBtn.disabled = !inputArea.value;
+  copyInputBtn.disabled = !input;
+  copyOutputBtn.disabled = true;
+  copyImageBtn.disabled = true;
+  outputArea.value = '';
+  preview.replaceChildren();
+  preview.classList.remove('preview-error');
+  if (!input) return;
+
+  const fromHwp = mode === 'hwp2latex';
   try {
-    let result, latexForPreview;
-    if (mode === 'hwp2latex') {
-      result = convertHwpToLatex(input);
-      latexForPreview = result;
-    } else {
-      result = convertLatexToHwp(input);
-      latexForPreview = input;
-    }
-    outputArea.value = result;
-    try {
-      katex.render(latexForPreview, preview, { throwOnError: false, displayMode: true });
-    } catch(e) {
-      preview.innerHTML = `<span class="preview-error">Preview not available</span>`;
-    }
-  } catch(e) {
-    outputArea.value = 'Error: ' + e.message;
-    preview.innerHTML = `<span class="preview-error">${e.message}</span>`;
+    outputArea.value = fromHwp ? convertHwpToLatex(input) : convertLatexToHwp(input);
+    copyOutputBtn.disabled = !outputArea.value;
+  } catch (error) {
+    preview.classList.add('preview-error');
+    preview.textContent = '변환하지 못했습니다. 수식의 길이와 괄호를 확인해 주세요.';
+    return;
   }
-  updateImageCopyButton();
+
+  const latex = fromHwp ? outputArea.value : normalizeLatexInput(input);
+  if (!latex) return;
+  if (!window.katex) {
+    preview.textContent = '미리보기를 불러올 수 없습니다. 텍스트 변환은 계속 사용할 수 있습니다.';
+    return;
+  }
+  try {
+    katex.render(latex, preview, { throwOnError: true, displayMode: true });
+    copyImageBtn.disabled = !preview.querySelector('.katex');
+  } catch (error) {
+    preview.classList.add('preview-error');
+    preview.textContent = '미리보기를 표시할 수 없습니다. 수식의 괄호와 명령어를 확인해 주세요.';
+  }
 }
 
 const CHECK_ICON = '<polyline points="20 6 9 17 4 12"/>';
@@ -112,17 +136,18 @@ function flashButton(btn, label, { icon = CHECK_ICON, className = 'copied' } = {
   }, 1500));
 }
 
-function handleCopy(btn, textarea) {
+async function handleCopy(btn, textarea) {
   const text = textarea.value.trim();
   if (!text) return;
-  navigator.clipboard.writeText(text).then(
-    () => flashButton(btn, 'Copied!'),
-    () => flashButton(btn, 'Failed', { icon: CROSS_ICON, className: 'failed' })
-  );
-}
-
-function updateImageCopyButton() {
-  copyImageBtn.disabled = !preview.querySelector('.katex');
+  copyStatus.textContent = '';
+  try {
+    await navigator.clipboard.writeText(text);
+    flashButton(btn, '복사 완료');
+  } catch {
+    textarea.focus();
+    textarea.select();
+    copyStatus.textContent = '자동 복사가 차단되어 수식을 선택했습니다. 기기의 복사 기능을 사용하세요.';
+  }
 }
 
 function downloadBlob(blob, filename) {
@@ -146,23 +171,34 @@ async function handleCopyImage(btn) {
       throw new Error('Image clipboard not supported');
     }
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngPromise })]);
-    flashButton(btn, 'Copied!');
+    flashButton(btn, '복사 완료');
   } catch (clipboardError) {
     try {
       downloadBlob(await pngPromise, 'equation.png');
-      flashButton(btn, 'Saved PNG');
+      flashButton(btn, 'PNG 저장');
     } catch (renderError) {
       console.error(renderError);
-      flashButton(btn, 'Failed', { icon: CROSS_ICON, className: 'failed' });
+      flashButton(btn, '복사 실패', { icon: CROSS_ICON, className: 'failed' });
     }
   }
 }
 
-document.getElementById('copy-input').addEventListener('click', function() { handleCopy(this, inputArea); });
-document.getElementById('copy-output').addEventListener('click', function() { handleCopy(this, outputArea); });
-copyImageBtn.addEventListener('click', function() { handleCopyImage(this); });
+copyInputBtn.addEventListener('click', () => handleCopy(copyInputBtn, inputArea));
+copyOutputBtn.addEventListener('click', () => handleCopy(copyOutputBtn, outputArea));
+copyImageBtn.addEventListener('click', () => handleCopyImage(copyImageBtn));
+clearInputBtn.addEventListener('click', () => {
+  inputArea.value = '';
+  convert();
+  inputArea.focus();
+});
 
 modeBtns.forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
 convertBtn.addEventListener('click', convert);
 inputArea.addEventListener('input', convert);
+if (!window.katex) {
+  document.getElementById('katex-script').addEventListener('load', () => {
+    renderExamples();
+    convert();
+  });
+}
 setMode('latex2hwp');
