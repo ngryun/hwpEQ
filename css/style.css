@@ -359,6 +359,16 @@ button:focus-visible, a:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
+#draft-status {
+  margin: -6px 0 16px;
+  text-align: center;
+  word-break: keep-all;
+  color: var(--text-dim);
+  font-size: 0.8rem;
+}
+#draft-status.warning {
+  color: var(--pink);
+}
 #copy-status:not(:empty) {
   margin: -6px 0 18px;
   text-align: center;

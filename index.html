@@ -33,7 +33,7 @@
           <span>복사</span>
         </button>
       </div>
-      <textarea id="input-area" placeholder="\frac{y^2}{z} + \int_{1}^{2} {x^3}" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+      <textarea id="input-area" placeholder="\frac{y^2}{z} + \int_{1}^{2} {x^3}" aria-describedby="draft-status" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
     </div>
     <div class="arrow-col">
       <button class="arrow-btn" id="convert-btn" title="수식 변환" aria-label="수식 변환">
@@ -52,6 +52,7 @@
     </div>
   </div>
 
+  <p id="draft-status" role="status">입력한 수식은 변환 방향별로 이 브라우저에 자동 저장됩니다.</p>
   <p id="copy-status" role="status"></p>
   <div class="preview-section">
     <div class="preview-header">

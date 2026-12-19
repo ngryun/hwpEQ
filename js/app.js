@@ -1,10 +1,6 @@
 // ═══════════════════════════════════════════════════════════
 // App Logic (UI & Event Handling)
 // ═══════════════════════════════════════════════════════════
-// Keep drafts separate in this tab. Switching directions never overwrites the original.
-let mode;
-const drafts = { latex2hwp: '', hwp2latex: '' };
-
 const inputArea = document.getElementById('input-area');
 const outputArea = document.getElementById('output-area');
 const inputLabel = document.getElementById('input-label');
@@ -19,6 +15,48 @@ const copyInputBtn = document.getElementById('copy-input');
 const copyOutputBtn = document.getElementById('copy-output');
 const clearInputBtn = document.getElementById('clear-input');
 const copyStatus = document.getElementById('copy-status');
+const draftStatus = document.getElementById('draft-status');
+
+// Separate keys keep an edit in one direction from overwriting the other draft.
+const storagePrefix = 'hwpeq:';
+let mode;
+const drafts = {
+  latex2hwp: readSaved('latex2hwp'),
+  hwp2latex: readSaved('hwp2latex'),
+};
+
+function showStorageWarning() {
+  draftStatus.textContent = '자동 저장을 사용할 수 없습니다. 새로고침 전에 수식을 복사해 주세요.';
+  draftStatus.classList.add('warning');
+}
+
+function readSaved(key) {
+  try {
+    return localStorage.getItem(storagePrefix + key) ?? '';
+  } catch {
+    showStorageWarning();
+    return '';
+  }
+}
+
+function saveValue(key, value) {
+  try {
+    if (value === '') localStorage.removeItem(storagePrefix + key);
+    else localStorage.setItem(storagePrefix + key, value);
+  } catch {
+    // Storage can be blocked or full. Keep converting with the in-memory drafts.
+    showStorageWarning();
+  }
+}
+
+function handleInput() {
+  // Save the exact source, including whitespace and unfinished expressions.
+  drafts[mode] = inputArea.value;
+  saveValue(mode, drafts[mode]);
+  // Another tab may have changed the active direction since this one opened.
+  saveValue('mode', mode);
+  convert();
+}
 
 const examples = [
   { name: '다항식', latex: 'x^{2} + y^{2}', hwp: 'x^2 + y^2' },
@@ -33,7 +71,7 @@ const examples = [
 
 function setMode(nextMode) {
   if (mode === nextMode) return;
-  if (mode) drafts[mode] = inputArea.value;
+  if (mode) saveValue('mode', nextMode);
   mode = nextMode;
   modeBtns.forEach(btn => {
     const active = btn.dataset.mode === mode;
@@ -67,7 +105,7 @@ function renderExamples() {
     }
     chip.addEventListener('click', () => {
       inputArea.value = value;
-      convert();
+      handleInput();
       inputArea.focus();
     });
     exampleChips.appendChild(chip);
@@ -188,17 +226,17 @@ copyOutputBtn.addEventListener('click', () => handleCopy(copyOutputBtn, outputAr
 copyImageBtn.addEventListener('click', () => handleCopyImage(copyImageBtn));
 clearInputBtn.addEventListener('click', () => {
   inputArea.value = '';
-  convert();
+  handleInput();
   inputArea.focus();
 });
 
 modeBtns.forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
 convertBtn.addEventListener('click', convert);
-inputArea.addEventListener('input', convert);
+inputArea.addEventListener('input', handleInput);
 if (!window.katex) {
   document.getElementById('katex-script').addEventListener('load', () => {
     renderExamples();
     convert();
   });
 }
-setMode('latex2hwp');
+setMode(readSaved('mode') === 'hwp2latex' ? 'hwp2latex' : 'latex2hwp');
