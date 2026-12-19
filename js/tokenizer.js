@@ -331,13 +331,15 @@ function tokenizeLatex(input) {
         } else if (cmd.length > 0 && LATEX_KEYWORDS.has(lower)) {
           tokens.push({ type: TokenType.KEYWORD, value: lower });
         } else if (cmd.length > 0) {
-          tokens.push({ type: TokenType.IDENT, value: cmd });
+          tokens.push({ type: TokenType.IDENT, value: cmd, controlWord: true });
+        } else if (i < input.length && "%$#&_".includes(input[i])) {
+          tokens.push({ type: TokenType.TEXT, value: input[i++] });
         } else if (i < input.length && "{}".includes(input[i])) {
           tokens.push({ type: TokenType.SYMBOL, value: input[i], escaped: true });
           i++;
         } else if (i < input.length && lookupOwn(LATEX_CONTROL_SYMBOLS, input[i]) !== undefined) {
           const name = LATEX_CONTROL_SYMBOLS[input[i]];
-          if (name) tokens.push({ type: TokenType.IDENT, value: name });
+          if (name) tokens.push({ type: TokenType.IDENT, value: name, controlWord: true });
           i++;
         } else {
           tokens.push({ type: TokenType.SYMBOL, value: "\\" });

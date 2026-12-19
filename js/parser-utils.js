@@ -7,6 +7,36 @@ function parseTokenSlice(ParserClass, tokens) {
   return new ParserClass([...filtered, { type: TokenType.EOF, value: "" }]).parse();
 }
 
+// A raw | may also be a separator, as in P(A|B). Only pair bars in the same group.
+function findClosingBar(tokens, start) {
+  let depth = 0;
+  for (let i = start + 1; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token.type === TokenType.KEYWORD && ["LEFT", "RIGHT", "left", "right"].includes(token.value)) {
+      i++; // A sized delimiter belongs to its own LEFT/RIGHT pair.
+      continue;
+    }
+    if (token.type !== TokenType.SYMBOL || token.escaped) continue;
+    if (token.value === "|" && depth === 0) return i;
+    if (["(", "[", "{"].includes(token.value)) depth++;
+    if ([")", "]", "}"].includes(token.value)) {
+      if (depth === 0) break;
+      depth--;
+    }
+    if (depth === 0 && ["&", "#", "\\\\"].includes(token.value)) break;
+  }
+  return -1;
+}
+
+function parseVerticalBar(parser) {
+  const end = findClosingBar(parser.tokens, parser.pos);
+  parser.next();
+  if (end < 0) return { type: "Literal", value: "|" };
+  const content = parseTokenSlice(parser.constructor, parser.tokens.slice(parser.pos, end));
+  parser.pos = end + 1;
+  return { type: "Bracket", leftDelim: "|", rightDelim: "|", content };
+}
+
 // Grouping and alignment marks with no visible meaning when they appear unmatched at the top level.
 function isStructuralStrayToken(token) {
   if (token.type === TokenType.SYMBOL) return !token.escaped && (token.value === "}" || token.value === "&");
@@ -40,39 +70,6 @@ function transposeHwpMatrixColumns(columns) {
     rows,
     columnAlignSpec: columns.map(column => column.align).join("")
   };
-}
-
-function splitHwpColumnEntries(tokens) {
-  const entries = [];
-  let current = [];
-  let depth = 0;
-
-  const pushEntry = () => {
-    entries.push(parseTokenSlice(HwpParser, current));
-    current = [];
-  };
-
-  for (const tk of tokens) {
-    if (tk.type === TokenType.EOF) break;
-    if (tk.type === TokenType.SYMBOL && isOpenDelimiter(tk.value)) {
-      depth++;
-      current.push(tk);
-      continue;
-    }
-    if (tk.type === TokenType.SYMBOL && isCloseDelimiter(tk.value)) {
-      depth = Math.max(0, depth - 1);
-      current.push(tk);
-      continue;
-    }
-    if (depth === 0 && tk.type === TokenType.SYMBOL && (tk.value === "#" || tk.value === "\\\\")) {
-      pushEntry();
-      continue;
-    }
-    current.push(tk);
-  }
-
-  if (current.length > 0 || entries.length === 0) pushEntry();
-  return entries;
 }
 
 function matrixDelimitersToLatex(envName) {
@@ -113,125 +110,73 @@ function formatHwpMatrixColumnMode(envName, rows, alignSpec) {
   return `${envName}{${columns.join(" ")}}`;
 }
 
-function splitHwpRows(tokens) {
-  const rows = [];
-  let row = [];
-  let cell = [];
-  let depth = 1;
-
-  const pushCell = () => {
-    row.push(parseTokenSlice(HwpParser, cell));
-    cell = [];
-  };
-
-  const pushRow = () => {
-    pushCell();
-    rows.push(row);
-    row = [];
-  };
-
-  while (tokens.length > 0) {
-    const tk = tokens.shift();
-    if (tk.type === TokenType.EOF) break;
-    if (tk.type === TokenType.SYMBOL && isOpenDelimiter(tk.value)) {
-      depth++;
-      cell.push(tk);
-      continue;
-    }
-    if (tk.type === TokenType.SYMBOL && isCloseDelimiter(tk.value)) {
-      depth--;
-      if (tk.value === "}" && depth === 0) {
-        if (cell.length > 0 || row.length > 0) pushRow();
-        break;
-      }
-      cell.push(tk);
-      continue;
-    }
-    if (depth === 1 && tk.type === TokenType.SYMBOL && tk.value === "#") {
-      pushRow();
-      continue;
-    }
-    if (depth === 1 && tk.type === TokenType.SYMBOL && tk.value === "&") {
-      pushCell();
-      continue;
-    }
-    if (depth === 1 && tk.type === TokenType.SYMBOL && tk.value === "\\\\") {
-      pushRow();
-      continue;
-    }
-    cell.push(tk);
-  }
-
-  return rows.length > 0 ? rows : [[{ type: "Literal", value: "" }]];
+// Reads the name and closing brace after \begin or \end, including the optional star.
+function latexEnvironmentAt(tokens, start) {
+  const open = tokens[start];
+  const name = tokens[start + 1];
+  if (!open || open.type !== TokenType.SYMBOL || open.value !== "{" || open.escaped) return null;
+  if (!name || (name.type !== TokenType.IDENT && name.type !== TokenType.KEYWORD)) return null;
+  const star = tokens[start + 2]?.value === "*";
+  const close = start + (star ? 3 : 2);
+  if (tokens[close]?.value !== "}" || tokens[close].escaped) return null;
+  return { name: name.value + (star ? "*" : ""), end: close + 1 };
 }
 
-function splitLatexRows(tokens, envName) {
+// A cell boundary belongs to this table only outside groups and nested environments.
+// Visible delimiters such as |x| and [0,1) do not open groups.
+function parseTableRows(tokens, start, ParserClass, { envName, column = false } = {}) {
   const rows = [];
   let row = [];
-  let cell = [];
+  let cellStart = start;
   let depth = 0;
-  let consumed = 0;
+  const nested = [];
+  const latex = ParserClass === LatexParser;
+  let i = start;
 
-  const pushCell = () => {
-    row.push(parseTokenSlice(LatexParser, cell));
-    cell = [];
-  };
-
-  const pushRow = () => {
-    pushCell();
-    rows.push(row);
-    row = [];
-  };
-
-  const isEndEnvAt = (idx) => {
-    const t0 = tokens[idx];
-    const t1 = tokens[idx + 1];
-    const t2 = tokens[idx + 2];
-    if (!t0 || !t1 || !t2) return false;
-    return t0.type === TokenType.KEYWORD && t0.value === "end"
-      && t1.type === TokenType.SYMBOL && t1.value === "{"
-      && (t2.type === TokenType.IDENT || t2.type === TokenType.KEYWORD)
-      && t2.value.toLowerCase() === envName;
-  };
-
-  let i = 0;
-  while (i < tokens.length) {
-    const tk = tokens[i];
-    if (tk.type === TokenType.EOF) break;
-    if (depth === 0 && isEndEnvAt(i)) {
-      if (cell.length > 0 || row.length > 0) pushRow();
-      consumed = i;
-      break;
-    }
-    if (tk.type === TokenType.SYMBOL && isOpenDelimiter(tk.value)) {
-      depth++;
-      cell.push(tk);
-      i++;
-      continue;
-    }
-    if (tk.type === TokenType.SYMBOL && isCloseDelimiter(tk.value)) {
-      depth = Math.max(0, depth - 1);
-      cell.push(tk);
-      i++;
-      continue;
-    }
-    if (depth === 0 && tk.type === TokenType.SYMBOL && tk.value === "&") {
-      pushCell();
-      i++;
-      continue;
-    }
-    if (depth === 0 && tk.type === TokenType.SYMBOL && tk.value === "\\\\") {
-      pushRow();
-      i++;
-      continue;
-    }
-    cell.push(tk);
-    i++;
+  function finishCell() {
+    row.push(parseTokenSlice(ParserClass, tokens.slice(cellStart, i)));
+    cellStart = i + 1;
   }
 
-  if (consumed === 0 && i >= tokens.length) consumed = i;
-  return {
-    rows: rows.length > 0 ? rows : [[{ type: "Literal", value: "" }]],
-    consumed
-  };
+  function finishRow() {
+    finishCell();
+    rows.push(row);
+    row = [];
+  }
+
+  function finish(end) {
+    if (cellStart < i || row.length || !rows.length) finishRow();
+    return { rows, end };
+  }
+
+  for (; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token.type === TokenType.EOF) break;
+    if (token.type === TokenType.KEYWORD) {
+      // LEFT { ... RIGHT . uses the brace as a visible delimiter.
+      if (!latex && (token.value === "LEFT" || token.value === "RIGHT") && tokens[i + 1] && hwpSizedDelimiter(tokens[i + 1])) {
+        i++;
+      }
+      if (latex && depth === 0 && (token.value === "begin" || token.value === "end")) {
+        const env = latexEnvironmentAt(tokens, i + 1);
+        if (!env) continue;
+        if (token.value === "begin") nested.push(env.name);
+        else if (nested.length && nested[nested.length - 1] === env.name) nested.pop();
+        else if (!nested.length && env.name === envName) return finish(env.end);
+        i = env.end - 1;
+      }
+      continue;
+    }
+    if (token.type !== TokenType.SYMBOL || token.escaped) continue;
+    if (token.value === "{") depth++;
+    else if (token.value === "}") {
+      if (depth > 0) depth--;
+      else if (!latex) return finish(i + 1);
+    } else if (depth === 0 && !nested.length) {
+      if (token.value === "\\\\" || (!latex && token.value === "#")) finishRow();
+      else if (!column && token.value === "&") finishCell();
+    }
+  }
+  // During live input the closing brace or \end may not have been typed yet.
+  return finish(i);
 }

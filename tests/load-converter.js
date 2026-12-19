@@ -12,4 +12,4 @@ for (const name of SCRIPTS) {
   vm.runInContext(fs.readFileSync(filename, "utf8"), context, { filename });
 }
 
-module.exports = vm.runInContext("({ convertHwpToLatex, convertLatexToHwp })", context);
+module.exports = vm.runInContext("({ convertHwpToLatex, convertLatexToHwp, normalizeLatexInput })", context);

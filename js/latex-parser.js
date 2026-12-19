@@ -225,6 +225,10 @@ class LatexParser {
   }
 
   parseFactor() {
+    return this.maybeParseSubSup(this.parseAtom());
+  }
+
+  parseAtom() {
     const fc = this.tryParseFunctionCall();
     if (fc) return fc;
     const t = this.peek();
@@ -236,14 +240,14 @@ class LatexParser {
       this.next();
       return { type: "UnaryOp", operator: "-", child: this.parseFactor() };
     }
-    if (t.type === TokenType.NUMBER) { this.next(); return this.maybeParseSubSup({ type: "Literal", value: t.value }); }
+    if (t.type === TokenType.NUMBER) { this.next(); return { type: "Literal", value: t.value }; }
     if (t.type === TokenType.IDENT) {
       this.next();
-      return this.maybeParseSubSup(makeLatexNameNode(t.value));
+      return makeLatexNameNode(t.value);
     }
     if (t.type === TokenType.TEXT) {
       this.next();
-      return this.maybeParseSubSup({ type: "Text", value: t.value });
+      return { type: "Text", value: t.value };
     }
     if (t.type === TokenType.KEYWORD) {
       this.next();
@@ -257,30 +261,21 @@ class LatexParser {
           index = this.parseExpression();
           if (this.peek().type === TokenType.SYMBOL && this.peek().value === "]") this.next();
         }
-        let rad = this.parseFactor();
-        if (rad.type === "Bracket") rad = this.removeBracket(rad);
-        return index ? { type: "Root", radicand: rad, index } : { type: "Root", radicand: rad };
+        return { type: "Root", radicand: this.parseGroupExpression(), index };
       }
       if (kw === "frac") {
         return { type: "Fraction", numerator: this.parseGroupExpression(), denominator: this.parseGroupExpression(), withBar: true };
       }
-      if (lookupOwn(LATEX_INTEGRAL_TO_HWP, kw)) {
-        const node = { type: "Integral", variant: kw };
-        if (this.matchSymbol("_")) { this.next(); node.lower = this.parseSubOrSupContent(); }
-        if (this.matchSymbol("^")) { this.next(); node.upper = this.parseSubOrSupContent(); }
+      if (kw === "sum" || lookupOwn(LATEX_INTEGRAL_TO_HWP, kw)) {
+        const node = kw === "sum" ? { type: "Summation" } : { type: "Integral", variant: kw };
+        // The upper limit can come first, as in \int^1_0 x dx.
+        while (this.matchSymbol("_") || this.matchSymbol("^")) {
+          const key = this.next().value === "_" ? "lower" : "upper";
+          node[key] = this.parseGroupExpression();
+        }
         if (this.canStartFactor()) {
           node.body = this.parseFactor();
           if (node.body.type === "Bracket") node.body = this.removeBracket(node.body);
-        }
-        return node;
-      }
-      if (kw === "sum") {
-        const node = { type: "Summation" };
-        if (this.matchSymbol("_")) { this.next(); node.lower = this.parseSubOrSupContent(); }
-        if (this.matchSymbol("^")) { this.next(); node.upper = this.parseSubOrSupContent(); }
-        if (this.canStartFactor()) {
-          node.body = this.parseFactor();
-          if (node.body && node.body.type === "Bracket") node.body = this.removeBracket(node.body);
         }
         return node;
       }
@@ -290,9 +285,7 @@ class LatexParser {
       if (["mathrm","mathit","mathbf","boldsymbol"].includes(kw)) return this.parseStyledCommand(kw);
       if (kw === "operatorname") return this.parseOperatorName();
       if (["acute","grave","dot","ddot","bar","vec","hat","tilde","check","widehat","widetilde","overparen","underline","overline","overrightarrow","overleftrightarrow","boxed"].includes(kw)) {
-        let child = this.parseFactor();
-        if (child.type === "Bracket") child = this.removeBracket(child);
-        return { type: "Decorated", decoType: LATEX_DECORATION_TO_HWP[kw] || kw, child };
+        return { type: "Decorated", decoType: LATEX_DECORATION_TO_HWP[kw] || kw, child: this.parseGroupExpression() };
       }
       if (kw === "overbrace" || kw === "underbrace") {
         // The label is the script on the brace's own side: \overbrace{..}^{label}, \underbrace{..}_{label}.
@@ -300,9 +293,9 @@ class LatexParser {
         const node = { type: "Brace", over, child: this.parseGroupExpression() };
         if (this.matchSymbol(over ? "^" : "_")) {
           this.next();
-          node.note = this.parseSubOrSupContent();
+          node.note = this.parseGroupExpression();
         }
-        return this.maybeParseSubSup(node);
+        return node;
       }
       if (kw === "textcolor" || kw === "color") {
         // \textcolor colours its argument; \color colours the rest of the group.
@@ -317,11 +310,12 @@ class LatexParser {
         const content = { type: "BinaryOp", operator: "", left: { type: "FunctionName", value: "mod" }, right: this.parseGroupExpression() };
         return { type: "Bracket", leftDelim: "(", rightDelim: ")", content };
       }
-      if (kw === "text" || kw === "mathrm") return this.parseTextCommand();
-      return this.maybeParseSubSup({ type: "Literal", value: kw });
+      if (kw === "text") return this.parseTextCommand();
+      return { type: "Literal", value: kw };
     }
     if (t.type === TokenType.SYMBOL) {
       if (t.value === "\"") return this.parseQuotedText();
+      if (t.value === "|") return parseVerticalBar(this);
       if (t.escaped && isOpenDelimiter(t.value)) return this.parseEscapedBracket();
       if (isOpenDelimiter(t.value) && !t.escaped) {
         const open = this.next().value;
@@ -329,7 +323,7 @@ class LatexParser {
         let right = "";
         const close = this.peek();
         if (close.type === TokenType.SYMBOL && !close.escaped && closesBracket(open, close.value)) right = this.next().value;
-        return this.maybeParseSubSup(this.flattenBracket({ type: "Bracket", leftDelim: open, rightDelim: right, content }));
+        return this.flattenBracket({ type: "Bracket", leftDelim: open, rightDelim: right, content });
       }
       if (isCloseDelimiter(t.value)) { this.next(); return { type: "Literal", value: t.value }; }
       if (t.value === "\\\\") { this.next(); return { type: "Literal", value: "\\\\" }; }
@@ -359,17 +353,17 @@ class LatexParser {
   }
 
   parseStyledCommand(command) {
-    let child = this.matchSymbol("{") ? this.parseGroupExpression() : this.parseFactor();
+    let child = this.parseGroupExpression();
     if (child && child.type === "Bracket" && child.leftDelim === "{") child = this.removeBracket(child);
-    return this.maybeParseSubSup({ type: "Styled", style: LATEX_STYLE_TO_HWP[command] || command, child });
+    return { type: "Styled", style: LATEX_STYLE_TO_HWP[command] || command, child };
   }
 
   parseOperatorName() {
     const child = this.parseGroupExpression();
     if (child.type === "Literal" || child.type === "Text" || child.type === "FunctionName") {
-      return this.maybeParseSubSup({ type: "FunctionName", value: child.value });
+      return { type: "FunctionName", value: child.value };
     }
-    return this.maybeParseSubSup({ type: "FunctionName", value: toHwpEqn(child).replace(/^"|"$/g, "") });
+    return { type: "FunctionName", value: toHwpEqn(child).replace(/^"|"$/g, "") };
   }
 
   parseSizedTarget() {
@@ -387,12 +381,12 @@ class LatexParser {
       if (this.peek().type === TokenType.TEXT) {
         const value = this.next().value;
         if (this.matchSymbol("}")) this.next();
-        return this.maybeParseSubSup({ type: "Text", value });
+        return { type: "Text", value };
       }
       const valueNode = this.parseExpression();
       if (this.matchSymbol("}")) this.next();
       if (valueNode.type === "Literal" && /^[A-Za-z0-9]+$/.test(valueNode.value)) {
-        return this.maybeParseSubSup({
+        return {
           type: "Styled",
           style: "rm",
           child: {
@@ -401,17 +395,17 @@ class LatexParser {
             rightDelim: "}",
             content: { type: "Literal", value: valueNode.value }
           }
-        });
+        };
       }
-      return this.maybeParseSubSup({
+      return {
         type: "Text",
         value: valueNode.type === "Literal" ? valueNode.value : toLatex(valueNode).replace(/^\\text\{|\}$/g, "")
-      });
+      };
     }
 
     const valueNode = this.parseGroupExpression();
     if (valueNode.type === "Literal" && /^[A-Za-z0-9]+$/.test(valueNode.value)) {
-      return this.maybeParseSubSup({
+      return {
         type: "Styled",
         style: "rm",
         child: {
@@ -420,12 +414,12 @@ class LatexParser {
           rightDelim: "}",
           content: { type: "Literal", value: valueNode.value }
         }
-      });
+      };
     }
-    return this.maybeParseSubSup({
+    return {
       type: "Text",
       value: valueNode.type === "Literal" ? valueNode.value : toLatex(valueNode).replace(/^\\text\{|\}$/g, "")
-    });
+    };
   }
 
   parseQuotedText() {
@@ -435,7 +429,7 @@ class LatexParser {
       value += this.next().value;
     }
     if (this.matchSymbol("\"")) this.next();
-    return this.maybeParseSubSup({ type: "Text", value });
+    return { type: "Text", value };
   }
 
   tryParseFunctionCall() {
@@ -443,12 +437,12 @@ class LatexParser {
     const t2 = this.tokens[this.pos + 1];
     if (t1.type !== TokenType.IDENT) return undefined;
     if (t2 && t2.type === TokenType.KEYWORD && t2.value === "left") {
-      this.next();
-      return this.maybeParseSubSup({ type: "BinaryOp", operator: "apply", left: makeLatexNameNode(t1.value), right: this.parseLeftRightBracket() });
+      this.pos += 2;
+      return { type: "BinaryOp", operator: "apply", left: makeLatexNameNode(t1.value), right: this.parseLeftRightBracket() };
     }
-    if (t2 && t2.type === TokenType.SYMBOL && isOpenDelimiter(t2.value)) {
+    if (t2 && t2.type === TokenType.SYMBOL && t2.value !== "|" && isOpenDelimiter(t2.value)) {
       this.next();
-      return this.maybeParseSubSup({ type: "BinaryOp", operator: "apply", left: makeLatexNameNode(t1.value), right: this.parseFactor() });
+      return { type: "BinaryOp", operator: "apply", left: makeLatexNameNode(t1.value), right: this.parseFactor() };
     }
     return undefined;
   }
@@ -463,12 +457,12 @@ class LatexParser {
     }
     if (leftDelim === "" && rightDelim === "") return content;
     // A missing side becomes the invisible delimiter "." so \left/\right always stay paired.
-    return this.maybeParseSubSup(this.flattenBracket({
+    return this.flattenBracket({
       type: "Bracket",
       leftDelim: `\\left${leftDelim || "."}`,
       rightDelim: `\\right${rightDelim || "."}`,
       content
-    }));
+    });
   }
 
   // Delimiter after \left or \right: a bracket symbol (\{ \} kept escaped), "." for an invisible
@@ -507,12 +501,12 @@ class LatexParser {
     this.pos = end;
     if (this.peek().type === TokenType.SYMBOL && this.peek().value === close) this.next();
 
-    return this.maybeParseSubSup({
+    return {
       type: "Bracket",
       leftDelim: `\\left\\${open}`,
       rightDelim: `\\right\\${close}`,
       content
-    });
+    };
   }
 
   flattenBracket(br) {
@@ -529,8 +523,24 @@ class LatexParser {
   }
 
   parseGroupExpression() {
-    if (!this.matchSymbol("{")) return this.parseFactor();
-    return this.parseBracedExpression();
+    if (this.matchSymbol("{")) return this.parseBracedExpression();
+    // An unbraced argument consumes one TeX token. The tokenizer normally
+    // coalesces letters and digits, but \frac12 and x_ij need them separately.
+    const t = this.peek();
+    if (t.type === TokenType.NUMBER || t.type === TokenType.IDENT) {
+      if (!t.controlWord && t.value.length > 1 && /^[A-Za-z0-9]/.test(t.value)) {
+        // Preserve both pieces in case an annotated relation rewinds the parser.
+        this.tokens.splice(this.pos, 1, { ...t, value: t.value[0] }, { ...t, value: t.value.slice(1) });
+        return { type: "Literal", value: this.next().value };
+      }
+      this.next();
+      return makeLatexNameNode(t.value);
+    }
+    if (t.type === TokenType.SYMBOL && !t.escaped) {
+      this.next();
+      return { type: "Literal", value: t.value };
+    }
+    return this.parseAtom();
   }
 
   // Parses "{ ... }" from its opening brace; "{}" is an empty literal.
@@ -546,15 +556,10 @@ class LatexParser {
   }
 
   parseBeginEnv() {
-    if (!this.matchSymbol("{")) return { type: "Literal", value: "begin" };
-    this.next();
-    const envTok = this.peek();
-    let envName = "";
-    if (envTok.type === TokenType.IDENT || envTok.type === TokenType.KEYWORD) {
-      envName = envTok.value.toLowerCase();
-      this.next();
-    }
-    if (this.matchSymbol("}")) this.next();
+    const env = latexEnvironmentAt(this.tokens, this.pos);
+    if (!env) return { type: "Literal", value: "begin" };
+    this.pos = env.end;
+    const envName = env.name.toLowerCase().replace(/\*$/, "");
 
     let alignSpec = null;
     if (envName === "array" && this.matchSymbol("{")) {
@@ -565,30 +570,9 @@ class LatexParser {
       alignSpec = raw;
     }
 
-    const { rows, consumed } = splitLatexRows(this.tokens.slice(this.pos), envName);
-    this.pos += consumed;
-    this.parseEndEnv(envName);
-    return this.maybeParseSubSup({ type: "BeginEnv", envName, rows, alignSpec });
-  }
-
-  parseEndEnv(envName) {
-    if (!this.matchKeyword("end")) return;
-    this.next();
-    if (!this.matchSymbol("{")) return;
-    this.next();
-    const n = this.peek();
-    if ((n.type === TokenType.IDENT || n.type === TokenType.KEYWORD) && n.value.toLowerCase() === envName) this.next();
-    if (this.matchSymbol("}")) this.next();
-  }
-
-  parseSubOrSupContent() {
-    if (this.matchSymbol("{")) return this.parseBracedExpression();
-    const t = this.peek();
-    if (t.type !== TokenType.EOF) {
-      this.next();
-      return { type: "Literal", value: t.value };
-    }
-    return { type: "Literal", value: "" };
+    const { rows, end } = parseTableRows(this.tokens, this.pos, LatexParser, { envName: env.name });
+    this.pos = end;
+    return { type: "BeginEnv", envName, rows, alignSpec };
   }
 
   maybeParseSubSup(base) {
@@ -596,12 +580,12 @@ class LatexParser {
     while (true) {
       if (this.matchSymbol("^")) {
         this.next();
-        node = { type: "Superscript", base: node, exponent: this.parseSubOrSupContent() };
+        node = { type: "Superscript", base: node, exponent: this.parseGroupExpression() };
         continue;
       }
       if (this.matchSymbol("_")) {
         this.next();
-        node = { type: "Subscript", base: node, sub: this.parseSubOrSupContent() };
+        node = { type: "Subscript", base: node, sub: this.parseGroupExpression() };
         continue;
       }
       break;

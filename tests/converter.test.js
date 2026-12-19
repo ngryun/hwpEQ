@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { convertHwpToLatex, convertLatexToHwp } = require("./load-converter");
+const { convertHwpToLatex, convertLatexToHwp, normalizeLatexInput } = require("./load-converter");
 
 const HWP_TO_LATEX = [
   // Core syntax
@@ -46,6 +46,17 @@ const HWP_TO_LATEX = [
 
 // Inputs that used to be silently truncated or mangled.
 const HWP_TO_LATEX_FIXES = [
+  ["a{1} over {x}", "a\\frac{1}{x}"],
+  ["sqrt{x}^2", "\\sqrt{x}^{2}"],
+  ["sqrt{x^2}", "\\sqrt{x^{2}}"],
+  ["bar{x}_i", "\\bar{x}_{i}"],
+  ["|x| over |y|", "\\frac{|x|}{|y|}"],
+  ["|x over y|", "|\\frac{x}{y}|"],
+  ["P(A|B)", "P(A|B)"],
+  ["matrix{lcol{|a| # |b|} rcol{c # d}}", "\\begin{array}{lr} |a| & c \\\\ |b| & d \\end{array}"],
+  ["cases{LEFT { a RIGHT . & 1 # b & 2}", "\\begin{cases} \\left\\{ a \\right. & 1 \\\\ b & 2 \\end{cases}"],
+  ["pmatrix{LEFT | x RIGHT |&y#z&1}+a", "\\begin{pmatrix} \\left| x \\right| & y \\\\ z & 1 \\end{pmatrix} + a"],
+  ["pmatrix{a & b # c & d", "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}"],
   // Commas, spaces and primes must not end the expression
   ["f(x,y)", "f(x,y)"],
   ["f(x, y) = x + y", "f(x,y) = x + y"],
@@ -297,6 +308,25 @@ const LATEX_TO_HWP = [
 ];
 
 const LATEX_TO_HWP_FIXES = [
+  // Unbraced arguments are single tokens. A trailing script belongs to the complete command.
+  ["\\frac12 + 1", "{1} over {2} + 1"],
+  ["\\frac ab", "{a} over {b}"],
+  ["\\frac\\alpha\\beta", "{alpha} over {beta}"],
+  ["\\frac{1}{x}^2", "{{1} over {x}}^{2}"],
+  ["\\sqrt x^2", "sqrt{x}^{2}"],
+  ["\\sqrt[3]{x}^n", "root {3} of {x}^{n}"],
+  ["\\hat x_i^2", "hat{x}_{i}^{2}"],
+  ["\\binom{n}{k}^2", "{n choose k}^{2}"],
+  ["x_ij + x_{ij}", "x_{i}j + x_{ij}"],
+  ["x_\\alpha^2", "x_{alpha}^{2}"],
+  ["\\sum^n_{i=1} a_i", "sum_{i = 1}^{n} a_{i}"],
+  ["\\int^1_0 x\\,dx", "int_{0}^{1} x ` dx"],
+  ["x\\left(y+1\\right)", "x LEFT ( y + 1 RIGHT )"],
+  ["50\\%", '50"%"'],
+  ["\\begin{align*}a&=b\\\\x&=y\\end{align*}", "eqalign{a & = b # x & = y}"],
+  ["\\begin{pmatrix}a&b\\\\c&d", "pmatrix{a & b # c & d}"],
+  ["\\begin{aligned}a&=\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}\\\\b&=3\\end{aligned}",
+    "eqalign{a & = pmatrix{1 & 2 # 3 & 4} # b & = 3}"],
   // Command names must not merge with neighbouring letters
   ["\\pi r^2", "pi r^{2}"],
   ["x \\in A", "x in A"],
@@ -383,6 +413,16 @@ const LATEX_TO_HWP_SPEC_COMMANDS = [
 
 // LaTeX -> HWP -> LaTeX must come back to an equivalent expression.
 const LATEX_ROUND_TRIPS = [
+  ["a\\frac12", "a\\frac{1}{2}"],
+  ["\\frac{1}{x}^2", "{\\frac{1}{x}}^{2}"],
+  ["\\sqrt{x}^2", "\\sqrt{x}^{2}"],
+  ["\\bar{x}_i^2", "\\bar{x}_{i}^{2}"],
+  ["\\frac{|x|}{|y|}", "\\frac{|x|}{|y|}"],
+  ["\\text{100\\% \\& \\#1 \\_ \\{x\\}}", "\\text{100\\% \\& \\#1 \\_ \\{x\\}}"],
+  ['\\text{그는 "안녕"이라고 했다}', '\\text{그는 "안녕"이라고 했다}'],
+  ["\\begin{cases}|x|&x<0\\\\0&x\\geq 0\\end{cases}", "\\begin{cases} |x| & x < 0 \\\\ 0 & x \\geq 0 \\end{cases}"],
+  ["\\begin{pmatrix}1&\\begin{pmatrix}2&3\\\\4&5\\end{pmatrix}\\\\6&7\\end{pmatrix}+x",
+    "\\begin{pmatrix} 1 & \\begin{pmatrix} 2 & 3 \\\\ 4 & 5 \\end{pmatrix} \\\\ 6 & 7 \\end{pmatrix} + x"],
   ["\\pm 1", "\\pm 1"],
   ["x \\in A", "x\\in A"],
   ["\\pi r^2", "\\pi r^{2}"],
@@ -433,6 +473,25 @@ for (const [input, expected] of [...LATEX_TO_HWP, ...LATEX_TO_HWP_FIXES, ...LATE
 for (const [input, expected] of LATEX_ROUND_TRIPS) {
   test(`LaTeX→HWP→LaTeX: ${input}`, () => assert.equal(convertHwpToLatex(convertLatexToHwp(input)), expected));
 }
+
+test("LaTeX paste accepts paired delimiters and equation environments", () => {
+  for (const input of [
+    "$\\frac12$", " $$\n \\frac12\n$$ ", "\\(\\frac12\\)", "\\[ \\frac12 \\]",
+    "\\begin{equation}\\frac12\\end{equation}", "\\begin{equation*}\\frac12\\end{equation*}"
+  ]) {
+    assert.equal(convertLatexToHwp(input), "{1} over {2}", input);
+  }
+  assert.equal(normalizeLatexInput("$\\$1$"), "\\$1");
+  for (const input of ["$x$$", "$x", "\\[x\\)", "$x$ + $y$", "\\(x\\) + \\(y\\)", "\\$"]) {
+    assert.equal(normalizeLatexInput(input), input);
+  }
+});
+
+test("long implicit products preserve every factor without overflowing the call stack", () => {
+  const count = 5000;
+  assert.equal(convertHwpToLatex("pi r ".repeat(count)), "\\pi r".repeat(count));
+  assert.equal(convertLatexToHwp("\\pi r ".repeat(count)), "pi r ".repeat(count).trim());
+});
 
 // Deterministic PRNG so fuzz failures are reproducible.
 function mulberry32(seed) {

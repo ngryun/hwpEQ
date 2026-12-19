@@ -248,7 +248,10 @@ class HwpParser {
   skipAtom(index) {
     let end = -1;
     if (this.isSymbolAt(index, ["{", "(", "["])) end = this.findBracketEnd(index);
-    else if (this.tokens[index].type === TokenType.KEYWORD && this.tokens[index].value === "LEFT") end = this.findLeftRightEnd(index);
+    else if (this.isSymbolAt(index, ["|"])) {
+      const close = findClosingBar(this.tokens, index);
+      if (close >= 0) return close + 1;
+    } else if (this.tokens[index].type === TokenType.KEYWORD && this.tokens[index].value === "LEFT") end = this.findLeftRightEnd(index);
     return end < 0 ? index + 1 : end;
   }
 
@@ -364,18 +367,13 @@ class HwpParser {
     if (t.type === TokenType.KEYWORD) {
       this.next();
       const kw = t.value;
-      if (kw === "SQRT") {
-        let rad = this.parseFactor();
-        if (rad.type === "Bracket") rad = this.removeBracket(rad);
-        return { type: "Root", radicand: rad };
-      }
-      if (kw === "ROOT") {
-        let index = this.parseFactor();
-        if (index.type === "Bracket") index = this.removeBracket(index);
-        if (this.matchKeyword("OF")) this.next();
-        let rad = this.parseFactor();
-        if (rad.type === "Bracket") rad = this.removeBracket(rad);
-        return { type: "Root", radicand: rad, index };
+      if (kw === "SQRT" || kw === "ROOT") {
+        let index = null;
+        if (kw === "ROOT") {
+          index = this.parseAnnotationArgument();
+          if (this.matchKeyword("OF")) this.next();
+        }
+        return this.maybeParseSubSup({ type: "Root", radicand: this.parseAnnotationArgument(), index });
       }
       const integral = lookupOwn(HWP_INTEGRAL_KEYWORDS, kw);
       if (integral) {
@@ -402,9 +400,7 @@ class HwpParser {
       if (kw === "RM" || kw === "IT") return this.parseFontSwitch(kw.toLowerCase());
       if (kw === "BOLD" || kw === "RMBOLD") return this.parseStyledPrefix(kw.toLowerCase());
       if (HWP_DECORATION_KEYWORDS.includes(kw)) {
-        let child = this.parseFactor();
-        if (child.type === "Bracket") child = this.removeBracket(child);
-        return { type: "Decorated", decoType: kw.toLowerCase(), child };
+        return this.maybeParseSubSup({ type: "Decorated", decoType: kw.toLowerCase(), child: this.parseAnnotationArgument() });
       }
       if (kw === "OVERBRACE" || kw === "UNDERBRACE") {
         const node = { type: "Brace", over: kw === "OVERBRACE", child: this.parseAnnotationArgument() };
@@ -412,7 +408,7 @@ class HwpParser {
         return node;
       }
       if (kw === "SCALE") return this.parseScale();
-      if (kw === "COLOR") return this.parseColor();
+      if (kw === "COLOR") return this.maybeParseSubSup(this.parseColor());
       if (kw === "LADDER" || kw === "SLADDER") {
         const rows = this.parseRowGroup();
         return rows ? { type: "Ladder", kind: kw.toLowerCase(), rows } : { type: "Literal", value: kw };
@@ -431,6 +427,7 @@ class HwpParser {
     }
     if (t.type === TokenType.SYMBOL) {
       if (t.value === "\"") return this.parseQuotedText();
+      if (t.value === "|") return this.maybeParseSubSup(parseVerticalBar(this));
       if (isOpenDelimiter(t.value)) return this.parseBracketDirect();
       if (isCloseDelimiter(t.value)) { this.next(); return { type: "Literal", value: t.value }; }
       this.next();
@@ -558,10 +555,10 @@ class HwpParser {
     const t2 = this.tokens[this.pos + 1];
     if (t1.type !== TokenType.IDENT) return undefined;
     if (t2 && t2.type === TokenType.KEYWORD && t2.value === "LEFT") {
-      this.next();
+      this.pos += 2;
       return this.maybeParseSubSup({ type: "BinaryOp", operator: "apply", left: makeHwpNameNode(t1.value), right: this.parseLeftBracket() });
     }
-    if (t2 && t2.type === TokenType.SYMBOL && isOpenDelimiter(t2.value)) {
+    if (t2 && t2.type === TokenType.SYMBOL && ["(", "["].includes(t2.value)) {
       this.next();
       return this.maybeParseSubSup({ type: "BinaryOp", operator: "apply", left: makeHwpNameNode(t1.value), right: this.parseBracketDirect() });
     }
@@ -647,13 +644,8 @@ class HwpParser {
   parseRowGroup() {
     if (!this.matchSymbol("{")) return null;
     this.next();
-    const rows = splitHwpRows(this.tokens.slice(this.pos));
-    let depth = 1;
-    while (this.peek().type !== TokenType.EOF && depth > 0) {
-      const tk = this.next();
-      if (tk.type === TokenType.SYMBOL && isOpenDelimiter(tk.value)) depth++;
-      else if (tk.type === TokenType.SYMBOL && isCloseDelimiter(tk.value)) depth--;
-    }
+    const { rows, end } = parseTableRows(this.tokens, this.pos, HwpParser);
+    this.pos = end;
     return rows;
   }
 
@@ -674,26 +666,11 @@ class HwpParser {
       return { align: hwpColumnKeywordToAlign(alignKeyword), entries: [{ type: "Literal", value: "" }] };
     }
     this.next();
-    const tokens = [];
-    let depth = 1;
-    while (this.peek().type !== TokenType.EOF && depth > 0) {
-      const tk = this.next();
-      if (tk.type === TokenType.SYMBOL && isOpenDelimiter(tk.value)) {
-        depth++;
-        tokens.push(tk);
-        continue;
-      }
-      if (tk.type === TokenType.SYMBOL && isCloseDelimiter(tk.value)) {
-        depth--;
-        if (depth === 0) break;
-        tokens.push(tk);
-        continue;
-      }
-      tokens.push(tk);
-    }
+    const { rows, end } = parseTableRows(this.tokens, this.pos, HwpParser, { column: true });
+    this.pos = end;
     return {
       align: hwpColumnKeywordToAlign(alignKeyword),
-      entries: splitHwpColumnEntries(tokens)
+      entries: rows.map(row => row[0])
     };
   }
 

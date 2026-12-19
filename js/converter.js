@@ -63,7 +63,7 @@ function formatHwpLeftRight(leftDelim, content, rightDelim) {
 
 function envNameToHwp(node) {
   if (node.envName === "vmatrix") return { envName: "dmatrix" };
-  if (node.envName === "aligned") return { envName: "eqalign" };
+  if (["align", "aligned", "split"].includes(node.envName)) return { envName: "eqalign" };
   if (node.envName === "array") {
     const cleanAlign = sanitizeArrayAlignSpec(node.alignSpec);
     if (cleanAlign === "l") return { envName: "lpile" };
@@ -82,7 +82,7 @@ function toLatex(node) {
     case "FunctionName":
       return functionNameToLatex(node.value);
     case "Text":
-      return `\\text{${node.value}}`;
+      return `\\text{${node.value.replace(/[%$#&_{}]/g, "\\$&")}}`;
     case "Styled":
       if (isEmptyNode(node.child)) return "";
       return `${STYLE_TO_LATEX[node.style] || "\\mathrm"}{${toLatex(node.child)}}`;
@@ -103,10 +103,10 @@ function toLatex(node) {
       return `${toLatex(node.left)} ${decorated} ${toLatex(node.right)}`;
     }
     case "BinaryOp": {
+      if (node.operator === "") return formatImplicitSequence(node, toLatex, "latex");
       const left = toLatex(node.left);
       const right = toLatex(node.right);
       if (node.operator === "apply") return `${left}${right}`;
-      if (node.operator === "") return formatImplicitSequence(node, toLatex, "latex");
       if (node.operator === "times") return `${left} \\times ${right}`;
       return `${left} ${operatorToLatex(node.operator)} ${right}`;
     }
@@ -192,8 +192,33 @@ function convertHwpToLatex(input) {
   return toLatex(new HwpParser(tokenizeHwpEqn(input)).parse()).trim();
 }
 
+// Remove a single pair of math delimiters when pasting a complete formula.
+// A literal \$ or two separate inline formulas must keep their boundaries.
+function normalizeLatexInput(input) {
+  const value = input.trim();
+  const dollars = /^(\${1,2})((?:\\[\s\S]|[^\\$])*)\1$/.exec(value);
+  if (dollars) return dollars[2].trim();
+  const pairs = [
+    ["\\(", "\\)"], ["\\[", "\\]"],
+    ["\\begin{equation}", "\\end{equation}"],
+    ["\\begin{equation*}", "\\end{equation*}"]
+  ];
+  for (const [open, close] of pairs) {
+    if (value.startsWith(open) && value.endsWith(close) && value.indexOf(close) === value.length - close.length) {
+      return value.slice(open.length, -close.length).trim();
+    }
+  }
+  return value;
+}
+
 function convertLatexToHwp(input) {
-  return toHwpEqn(new LatexParser(tokenizeLatex(input)).parse()).trim();
+  return toHwpEqn(new LatexParser(tokenizeLatex(normalizeLatexInput(input))).parse()).trim();
+}
+
+// Without a group HWP would attach the script to the denominator or lower argument.
+function scriptBaseToHwp(base) {
+  const content = toHwpEqn(base);
+  return base.type === "Fraction" || base.type === "Choose" ? "{" + content + "}" : content;
 }
 
 function toHwpEqn(node) {
@@ -203,7 +228,7 @@ function toHwpEqn(node) {
     case "FunctionName":
       return functionNameToHwp(node.value);
     case "Text":
-      return `"${node.value}"`;
+      return `"${node.value.replace(/"/g, '\\"')}"`;
     case "Styled":
       return formatStyledForHwp(node.style, node.child);
     case "UnaryOp":
@@ -225,10 +250,10 @@ function toHwpEqn(node) {
       return out;
     }
     case "BinaryOp": {
+      if (node.operator === "") return formatImplicitSequence(node, toHwpEqn, "hwp");
       const left = toHwpEqn(node.left);
       const right = toHwpEqn(node.right);
-      if (node.operator === "apply") return `${left}${right}`;
-      if (node.operator === "") return formatImplicitSequence(node, toHwpEqn, "hwp");
+      if (node.operator === "apply") return left + (needsTokenBoundary(left, right, "hwp") ? " " : "") + right;
       if (node.operator === "times") return `${left} times ${right}`;
       return `${left} ${operatorToHwp(node.operator)} ${right}`;
     }
@@ -240,9 +265,9 @@ function toHwpEqn(node) {
       if (node.index) return `root {${toHwpEqn(node.index)}} of {${toHwpEqn(node.radicand)}}`;
       return `sqrt{${toHwpEqn(node.radicand)}}`;
     case "Superscript":
-      return `${toHwpEqn(node.base)}^{${toHwpEqn(node.exponent)}}`;
+      return `${scriptBaseToHwp(node.base)}^{${toHwpEqn(node.exponent)}}`;
     case "Subscript":
-      return `${toHwpEqn(node.base)}_{${toHwpEqn(node.sub)}}`;
+      return `${scriptBaseToHwp(node.base)}_{${toHwpEqn(node.sub)}}`;
     case "Prescript": {
       let out = toHwpEqn(node.base);
       if (node.sub) out += ` LSUB {${toHwpEqn(node.sub)}}`;

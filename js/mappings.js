@@ -472,13 +472,6 @@ function hwpNamedDelimiter(value) {
   return lookupOwn(HWP_NAMED_DELIMITERS, value) || lookupCaseless(HWP_CASELESS_NAMED_DELIMITERS, value) || "";
 }
 
-function flattenImplicitFactors(node) {
-  if (node && node.type === "BinaryOp" && node.operator === "") {
-    return [...flattenImplicitFactors(node.left), ...flattenImplicitFactors(node.right)];
-  }
-  return [node];
-}
-
 // True when gluing two rendered pieces would merge them into one name,
 // e.g. "\pi" + "r" -> "\pir" in LaTeX, or "x" + "in" -> "xin" in HWP.
 function needsTokenBoundary(previousText, currentText, target) {
@@ -510,14 +503,25 @@ function implicitJoinSeparator(previousNode, currentNode, target, previousText, 
 }
 
 function formatImplicitSequence(node, renderFactor, target) {
-  const factors = flattenImplicitFactors(node);
-  let rendered = "";
-  for (let i = 0; i < factors.length; i++) {
-    const current = renderFactor(factors[i]);
-    if (i > 0) rendered += implicitJoinSeparator(factors[i - 1], factors[i], target, rendered, current);
-    rendered += current;
+  // The parser builds a left-deep tree. Visit each factor once, in input order.
+  const pending = [node];
+  const parts = [];
+  let previous = null;
+  let previousText = "";
+  while (pending.length) {
+    const factor = pending.pop();
+    if (factor.type === "BinaryOp" && factor.operator === "") {
+      pending.push(factor.right, factor.left);
+      continue;
+    }
+    const current = renderFactor(factor);
+    if (!current) continue;
+    if (previous) parts.push(implicitJoinSeparator(previous, factor, target, previousText, current));
+    parts.push(current);
+    previous = factor;
+    previousText = current;
   }
-  return rendered;
+  return parts.join("");
 }
 
 // An operand HWP must read as one term: anything longer than a single item goes in braces.
