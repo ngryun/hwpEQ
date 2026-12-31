@@ -123,7 +123,7 @@ function formulaWorker() {
       const stepLoss = Math.log(sum);
       loss += stepLoss;
       worst = Math.max(worst, stepLoss);
-      if (id === 2) return { latex: decode(pieces), loss, worst };
+      if (id === 2) return { latex: decode(pieces), loss, worst, tokenCount: i + 1 };
       if (id >= 5 && tokens[id]) pieces.push(tokens[id]);
       else if (id !== 1 || i !== 0) return { latex: '' };
       for (const [name, tensor] of Object.entries(result)) {
@@ -172,7 +172,7 @@ function readFormula(pixels, signal, onStatus) {
     const worker = formulaEngine;
     const timeout = setTimeout(() => finish({ error: '인식 시간이 초과되었습니다. 다시 시도하세요.' }), 120000);
     const cancel = () => finish({ error: '인식을 취소했습니다.' });
-    function finish({ error, latex, loss, worst }) {
+    function finish({ error, latex, loss, worst, tokenCount }) {
       clearTimeout(timeout);
       signal.removeEventListener('abort', cancel);
       worker.onmessage = worker.onerror = null;
@@ -181,7 +181,7 @@ function readFormula(pixels, signal, onStatus) {
         reject(new Error(error));
       } else {
         idleTimer = setTimeout(stopFormulaEngine, 60000);
-        resolve({ latex, loss, worst });
+        resolve({ latex, loss, worst, tokenCount });
       }
     }
     signal.addEventListener('abort', cancel, { once: true });

@@ -127,8 +127,8 @@ function evaluateFormula(result, layout, katex, indices = []) {
       valid = true;
     }
   } catch { /* A second pass may produce a well-formed expression. */ }
-  const { loss = 0, worst = 0 } = result;
-  return { ...table, valid, loss, retry: !valid || table.mismatch || worst > .5 || loss > 1 };
+  const { loss = 0, worst = 0, tokenCount = 1 } = result;
+  return { ...table, valid, loss, worst, tokenCount, retry: !valid || table.mismatch || worst > .5 || loss > 1 };
 }
 
 // The decoder sometimes emits a mixture of plain TeX and LaTeX, e.g.
@@ -151,6 +151,11 @@ function preferFormula(first, second) {
 }
 
 async function recognizePreparedFormula(prepared, signal, status, read, katex) {
+  if (prepared.photo) return recognizePhotoFormula(prepared, signal, status, read, katex);
+  return recognizeFormulaFrame(prepared, signal, status, read, katex);
+}
+
+async function recognizeFormulaFrame(prepared, signal, status, read, katex) {
   const result = await read(prepared.pixels, signal, status);
   signal.throwIfAborted();
   const initial = cleanFormula(result.latex);
@@ -184,6 +189,7 @@ async function recognizePreparedFormula(prepared, signal, status, read, katex) {
     }
   }
   const first = evaluateFormula(result, prepared.layout, katex, indices);
+  if (prepared.photo) return { ...first, indices };
   if (!first.retry) return first;
   status('크기를 바꿔 수식을 다시 확인하고 있습니다…');
   try {
@@ -194,4 +200,105 @@ async function recognizePreparedFormula(prepared, signal, status, read, katex) {
     if (signal.aborted || !first.valid) throw error;
     return first;
   }
+}
+
+// A shorter string can have a lower total loss simply because the model
+// skipped part of a faint equation. Compare per-token losses on photos.
+function photoScore(choice) {
+  // Agreement helps when readings are close, but two resizes of the same
+  // cleaned frame should not overrule a much clearer original.
+  const loss = choice.loss / Math.max(choice.tokenCount, 1);
+  // On a steep baseline even a confident raw reading can mistake a tilted
+  // digit or assign it to another line. Give the leveled frame more weight.
+  return loss * (choice.tilted ? 2 : 1) / (choice.votes || 1);
+}
+
+function choosePhotoFormula(candidates) {
+  const valid = candidates.filter(c => c.valid);
+  if (!valid.length) return { valid: false };
+  const key = c => c.latex.replace(/\\[!,;:]/g, '');
+  const groups = new Map();
+  for (const choice of valid) {
+    const name = key(choice);
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(choice);
+  }
+  const choices = [...groups.values()].map(group => ({
+    ...group.reduce((a,b) => photoScore(a) <= photoScore(b) ? a : b),
+    votes: group.length, photo: true
+  }));
+  // A raw tilted image can confidently repeat the same digit error across
+  // the whole line. Trust a consistent, valid reading at two leveled sizes.
+  const confirmed = c => c.votes > 1 && !c.retry && candidates.some(candidate => candidate.tilted);
+  choices.sort((a,b) => Number(a.mismatch) - Number(b.mismatch) ||
+    Number(confirmed(b)) - Number(confirmed(a)) || photoScore(a) - photoScore(b));
+  const [best, alternative] = choices;
+  return { ...best, alternative };
+}
+
+// Only retry a bracketed stack if the source pixels support an extra column.
+// Require the second reading to agree on the brackets, row count and values.
+function photoMatrix(latex) {
+  const prefix = /^(?:\\begin\{([pbv])matrix\}|\\left([(\[|]))/.exec(latex);
+  if (!prefix) return null;
+  const left = prefix[2] || { p: '(', b: '[', v: '|' }[prefix[1]];
+  const right = { '(': ')', '[': ']', '|': '|' }[left];
+  const table = formulaTable(latex);
+  if (!table || (prefix[2] && !latex.endsWith('\\right' + right))) return null;
+  return { cells: table.cells.map(row => row.map(unwrapFormulaCell)), left, right };
+}
+
+function samePhotoColumn(stack, expanded) {
+  if (expanded?.left !== stack.left || expanded.cells.length !== stack.cells.length ||
+      expanded.cells.some(row => row.length !== 2)) return false;
+  // The narrow version may have dropped an entire column, or joined
+  // both columns with a repeated subtraction sign.
+  const same = match => expanded.cells.every((row, i) => match(stack.cells[i][0], row));
+  return same((value, [a]) => value === a) || same((value, [,b]) => value === b) ||
+    same((value, [a,b]) => value === a + b || value === a + '-' + b);
+}
+
+async function recognizePhotoFormula(prepared, signal, status, read, katex) {
+  const first = await recognizeFormulaFrame(prepared, signal, status, read, katex);
+  const candidates = [first];
+  const stack = photoMatrix(first.latex);
+  const separated = stack?.cells.every(row => row.length === 1) && prepared.separatedColumns(stack.cells.length);
+  if (separated) {
+    status('행렬의 열 간격과 부호를 확인하고 있습니다…');
+    try {
+      const reading = await read(separated, signal, () => {});
+      signal.throwIfAborted();
+      if (samePhotoColumn(stack, photoMatrix(cleanFormula(reading.latex)))) {
+        const layout = { rows: stack.cells.length, cols: 2, align: 'cc', left: stack.left, right: stack.right };
+        const second = evaluateFormula(reading, layout, katex);
+        if (!second.retry) return choosePhotoFormula([second, { ...first, mismatch: true }]);
+      }
+    } catch {
+      signal.throwIfAborted();
+    }
+  }
+  if (first.retry || prepared.forcePhoto || first.worst > .25) {
+    status('원본과 보정 사진의 수식을 비교하고 있습니다…');
+    const compare = async (pixels, layout, indices, tilted = false) => {
+      const result = await read(pixels, signal, () => {});
+      signal.throwIfAborted();
+      candidates.push({ ...evaluateFormula(result, layout, katex, indices), tilted });
+    };
+    try {
+      const original = prepared.original();
+      await compare(original.pixels, original.layout, [], Math.abs(prepared.angle) >= 6);
+    } catch {
+      // A dark original may have no usable bounds until illumination correction.
+      signal.throwIfAborted();
+    }
+    if (prepared.forcePhoto || !first.valid || (first.retry && candidates[1]?.latex !== first.latex)) {
+      try {
+        const pixels = prepared.forcePhoto ? prepared.handwriting() : prepared.retry(first.latex);
+        await compare(pixels, prepared.layout, first.indices);
+      } catch (error) {
+        if (signal.aborted || !candidates.some(c => c.valid)) throw error;
+      }
+    }
+  }
+  return choosePhotoFormula(candidates);
 }

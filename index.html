@@ -20,9 +20,11 @@
 <script defer src="js/equation-image.js"></script>
 <script defer src="js/ocr-layout.js"></script>
 <script defer src="js/ocr-roots.js"></script>
+<script defer src="js/ocr-photo.js"></script>
 <script defer src="js/ocr-image.js"></script>
 <script defer src="js/ocr-math.js"></script>
 <script defer src="js/formula-ocr.js"></script>
+<script defer src="js/ocr-crop.js"></script>
 <script defer src="js/app.js"></script>
 </head>
 <body>
@@ -35,6 +37,8 @@
     <g id="i-undo"><path d="m9 5-6 6 6 6M3 11h11c4 0 7 2 7 8"/></g>
     <g id="i-image"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.7"/><path d="m21 15-5-5L5 21"/></g>
     <g id="i-scan"><path d="M3 8V5q0-2 2-2h3m8 0h3q2 0 2 2v3m0 8v3q0 2-2 2h-3M8 21H5q-2 0-2-2v-3M6 12h2l2 4 3-9h5"/></g>
+    <g id="i-camera"><path d="M4 6h3l2-3h6l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/></g>
+    <g id="i-crop"><path d="M6 2v16h16M2 6h16v16"/></g>
     <g id="i-download"><path d="M12 3v12m5-5-5 5-5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></g>
     <g id="i-code"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></g>
     <g id="i-file"><path d="M14 2.5H6a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-11zM14 3v6h5M8 13h8m-8 4h5"/></g>
@@ -73,9 +77,19 @@
 
   <div class="image-result" id="image-result" hidden>
     <img id="image-source" alt="인식할 수식 원본">
-    <div class="image-feedback" role="status">
-      <strong id="image-label"></strong>
-      <p id="image-status"></p>
+    <canvas id="crop-preview" role="img" aria-label="선택한 수식 원본" hidden></canvas>
+    <div class="image-feedback">
+      <div role="status">
+        <strong id="image-label"></strong>
+        <p id="image-status"></p>
+      </div>
+      <div class="image-actions">
+        <button class="btn" id="crop-image" aria-haspopup="dialog" hidden>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-crop"/></svg>영역 선택
+        </button>
+        <button class="btn" id="retry-photo" hidden>손글씨 보정</button>
+        <button class="btn" id="other-formula" hidden>다른 결과 보기</button>
+      </div>
     </div>
     <button class="plain" id="close-image" aria-label="원본 닫기">
       <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg>
@@ -101,8 +115,12 @@
         <button class="btn" id="open-image" title="수식 이미지 선택 (처음 사용할 때 약 53MB 다운로드)">
           <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-scan"/></svg>이미지 인식
         </button>
-        <input id="image-file" type="file" accept="image/png,image/jpeg,image/webp,image/bmp,image/gif" hidden>
-        <span id="image-hint">이미지 붙여넣기 또는 끌어놓기</span>
+        <input id="image-file" type="file" accept="image/png,image/jpeg,image/webp,image/bmp,image/gif,image/heic,image/heif,.heic,.heif" hidden>
+        <button class="btn" id="open-camera" title="카메라로 수식 촬영">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-camera"/></svg>촬영
+        </button>
+        <input id="camera-file" type="file" accept="image/*" capture="environment" hidden>
+        <span id="image-hint">손글씨 사진도 붙여넣거나 끌어놓으세요</span>
         <span class="count" id="input-count">0자</span>
       </div>
     </section>
@@ -156,6 +174,28 @@
 </main>
 
 <p id="copy-status" role="status"></p>
+<dialog id="crop-dialog" aria-labelledby="crop-title" aria-describedby="crop-help">
+  <div class="panel-header">
+    <h2 class="panel-label" id="crop-title">수식 영역 선택</h2>
+    <button class="btn" id="crop-zoom" disabled>선택 확대</button>
+    <button class="btn" id="crop-reset">초기화</button>
+  </div>
+  <p id="crop-help">수식 하나를 감싸도록 드래그하세요. 모서리를 끌어 범위를 조절할 수 있습니다.</p>
+  <div class="crop-view">
+    <div id="crop-stage" tabindex="0" role="group" aria-label="사진에서 수식 선택" aria-describedby="crop-keys crop-size" autofocus>
+      <img id="crop-source" alt="수식 원본 사진" draggable="false">
+      <div id="crop-box" aria-hidden="true">
+        <i data-corner="nw"></i><i data-corner="ne"></i><i data-corner="sw"></i><i data-corner="se"></i>
+      </div>
+    </div>
+  </div>
+  <p id="crop-keys">방향키로 이동하고 Shift와 방향키로 크기를 조절하세요.</p>
+  <div class="crop-footer">
+    <output id="crop-size" aria-label="선택 크기"></output>
+    <button class="btn" id="crop-cancel">취소</button>
+    <button class="btn primary" id="crop-apply">선택 영역 인식</button>
+  </div>
+</dialog>
 <dialog id="help" aria-labelledby="help-title">
   <div class="panel-header">
     <h2 class="panel-label" id="help-title">사용법</h2>
@@ -165,7 +205,9 @@
     <h3>수식 변환하기</h3>
     <p>변환 방향을 고르고 수식 한 개를 입력하세요. LaTeX는 <code>$ … $</code>나 <code>\[ … \]</code>로 감싸도 됩니다. 한글에서는 수식 편집기의 스크립트 입력란에 HWP 결과를 붙여넣으세요.</p>
     <h3>수식 이미지로 입력하기</h3>
-    <p>인쇄된 수식 한 개를 잘라 붙여넣거나 이미지 인식 버튼으로 여세요. 행렬은 양쪽 괄호와 모든 행·열이 보이게 자르면 더 정확하게 인식합니다.</p>
+    <p>손글씨 사진이나 인쇄된 수식을 붙여넣거나 <strong>이미지 인식</strong>으로 여세요. 휴대폰에서는 <strong>촬영</strong>을 눌러 종이와 카메라를 평행하게 두고 찍으세요. HEIC 사진이 열리지 않으면 JPG로 저장해 주세요.</p>
+    <p>여러 줄이 찍혔다면 <strong>영역 선택</strong>을 눌러 수식 하나만 감싸세요. 지수, 분모, 행렬의 양쪽 괄호까지 포함하세요. 작은 수식은 <strong>선택 확대</strong>로 키워 범위를 조절할 수 있습니다.</p>
+    <p>손글씨를 잘못 읽으면 <strong>손글씨 보정</strong>으로 다시 시도하세요. <strong>다른 결과 보기</strong>가 나타나면 원본과 비교해 더 정확한 수식을 고르세요.</p>
     <p>인식이 불확실하면 이미지 크기를 바꾸거나 근호 위의 작은 숫자를 따로 읽습니다. 표시된 행·열 수와 부호, 지수를 원본과 비교하세요. LaTeX 입력란에서 고치면 HWP 결과도 함께 바뀝니다.</p>
     <p>처음에는 인터넷으로 인식 도구를 약 53MB 받습니다. 이미지는 기기 안에서 처리하며 서버에 보내지 않습니다. 인식한 수식은 직접 입력한 수식처럼 이 브라우저에 저장됩니다.</p>
     <h3>이전 수식으로 돌아가기</h3>

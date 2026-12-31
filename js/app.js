@@ -19,8 +19,15 @@ const imageSource = byId('image-source');
 const imageStatus = byId('image-status');
 const imageLabel = byId('image-label');
 const closeImageBtn = byId('close-image');
+const cameraFile = byId('camera-file');
+const cropBtn = byId('crop-image');
+const cropDialog = byId('crop-dialog');
+const cropPreview = byId('crop-preview');
+const retryPhotoBtn = byId('retry-photo');
+const otherFormulaBtn = byId('other-formula');
 let imageJob;
 let imageUrl;
+let imageInput, activeCrop, imageChoice, otherChoice;
 
 const examples = [
   { name: '근의 공식', latex: 'x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}', hwp: 'x = {-b +- sqrt{b^2 - 4ac}} over {2a}' },
@@ -244,6 +251,11 @@ async function exportImage(copy) {
 function closeImage() {
   imageJob?.abort();
   imageJob = null;
+  if (cropDialog.open) cropDialog.close();
+  cropPreview.hidden = true;
+  cropPreview.width = 0;
+  imageInput = activeCrop = imageChoice = otherChoice = null;
+  cropBtn.hidden = retryPhotoBtn.hidden = otherFormulaBtn.hidden = true;
   if (imageUrl) {
     URL.revokeObjectURL(imageUrl);
     imageUrl = null;
@@ -253,7 +265,48 @@ function closeImage() {
   imageStatus.textContent = '';
 }
 
-async function recognizeImage(file) {
+function showImageChoice(choice, alternative) {
+  imageChoice = choice;
+  otherChoice = alternative;
+  otherFormulaBtn.hidden = !alternative;
+  replaceDraft(choice.latex, 'latex2hwp', { keepImage: true });
+  imageLabel.textContent = choice.photo ? '손글씨 사진 인식 완료' : '수식 인식 완료';
+  if (choice.rows) {
+    imageStatus.textContent = choice.rows + '행 ' + choice.cols + '열로 인식했습니다. 원본과 각 항을 비교해 주세요.';
+  } else if (choice.mismatch || /\\(?:begin|atop)\b/.test(choice.latex)) {
+    imageStatus.textContent = '원본과 행·열 구분, 괄호, 정렬을 비교해 주세요.';
+  } else if (alternative) {
+    imageStatus.textContent = '두 결과가 다릅니다. ‘다른 결과 보기’로 숫자와 부호를 비교하고 LaTeX 입력란에서 고칠 수 있습니다.';
+  } else if (choice.photo) {
+    imageStatus.textContent = '원본과 숫자, 부호, 지수를 비교해 주세요. LaTeX 입력란에서 고칠 수 있습니다.';
+  } else {
+    imageStatus.textContent = '원본과 다른 부분은 LaTeX 입력란에서 고쳐 주세요.';
+  }
+}
+
+function isPhonePhoto(file) {
+  return !file.type && /\.(heic|heif)$/i.test(file.name);
+}
+
+// Compare the reading with the selected part of the unprocessed original.
+// Keep the full-resolution image available for further adjustments.
+function showImageRegion(crop) {
+  imageSource.hidden = false;
+  if (!crop) return;
+  const w = imageSource.naturalWidth, h = imageSource.naturalHeight;
+  const width = w * crop.width, height = h * crop.height;
+  const scale = Math.min(1, 1200 / width, 400 / height);
+  cropPreview.width = Math.max(1, Math.round(width * scale));
+  cropPreview.height = Math.max(1, Math.round(height * scale));
+  const ctx = cropPreview.getContext('2d');
+  if (!ctx) return;
+  ctx.drawImage(imageSource, w * crop.x, h * crop.y, width, height, 0, 0, cropPreview.width, cropPreview.height);
+  cropPreview.hidden = false;
+  imageSource.hidden = true;
+}
+
+async function recognizeImage(file, { crop = null, forcePhoto = false } = {}) {
+  const previous = forcePhoto && imageChoice?.latex === inputArea.value ? imageChoice : null;
   closeImage();
   const job = new AbortController();
   imageJob = job;
@@ -264,57 +317,71 @@ async function recognizeImage(file) {
   imageStatus.textContent = '이미지를 확인하고 있습니다…';
   imageResult.scrollIntoView({ block: 'nearest' });
   try {
-    if (!/^image\/(png|jpeg|webp|gif|bmp)$/i.test(file.type)) {
-      throw new Error('PNG, JPG, WebP, GIF 또는 BMP 이미지를 사용해 주세요.');
+    if (!/^image\/(png|jpeg|webp|gif|bmp|heic|heif)$/i.test(file.type) &&
+        !isPhonePhoto(file)) {
+      throw new Error('지원하지 않는 형식입니다. JPG 또는 PNG 사진을 사용해 주세요.');
     }
     if (file.size > 20 * 1024 * 1024) throw new Error('이미지가 20MB를 넘습니다. 수식 부분만 잘라 주세요.');
     imageUrl = URL.createObjectURL(file);
     imageSource.src = imageUrl;
     await imageSource.decode();
     if (job.signal.aborted) return;
-    imageSource.hidden = false;
-    const prepared = prepareFormulaImage(imageSource);
+    showImageRegion(crop);
+    imageInput = file;
+    activeCrop = crop;
+    // Let the user isolate one line even while the first model is loading.
+    cropBtn.hidden = false;
+    const prepared = prepareFormulaImage(imageSource, { crop, forcePhoto });
     imageStatus.textContent = '수식 인식 도구 준비 중… 처음에는 약 53MB를 받습니다.';
     const best = await recognizePreparedFormula(prepared, job.signal, status => {
       if (!job.signal.aborted) imageStatus.textContent = status;
     }, readFormula, window.katex);
     if (job.signal.aborted) return;
     if (!best.valid) {
-      throw new Error('수식을 읽지 못했습니다. 수식 한 개만 선명하게 잘라 다시 시도하세요.');
+      throw new Error('수식을 읽지 못했습니다. 영역 선택으로 수식 한 개만 감싸 다시 시도하세요.');
     }
     // Keep the original visible while the user corrects the editable LaTeX.
     imageJob = null;
-    replaceDraft(best.latex, 'latex2hwp', { keepImage: true });
-    imageLabel.textContent = '수식 인식 완료';
-    if (best.rows) {
-      imageStatus.textContent = best.rows + '행 ' + best.cols + '열로 인식했습니다. 원본과 각 항을 비교해 주세요.';
-    } else if (best.mismatch || /\\(?:begin|atop)\b/.test(best.latex)) {
-      imageStatus.textContent = '원본과 행·열 구분, 괄호, 정렬을 비교해 주세요.';
-    } else {
-      imageStatus.textContent = '원본과 다른 부분은 LaTeX 입력란에서 고쳐 주세요.';
-    }
+    showImageChoice(best, previous && previous.latex !== best.latex ? previous : best.alternative);
   } catch (error) {
     if (job.signal.aborted) return;
     imageJob = null;
     imageLabel.textContent = '이미지 인식 실패';
-    imageStatus.textContent = error.name === 'Error' ? error.message : '이미지를 읽지 못했습니다. 다른 이미지를 선택해 주세요.';
+    imageStatus.textContent = error.name === 'Error' ? error.message : '이미지를 읽지 못했습니다. JPG 또는 PNG로 저장해 다시 선택해 주세요.';
   } finally {
-    if (!job.signal.aborted) closeImageBtn.setAttribute('aria-label', '원본 닫기');
+    if (!job.signal.aborted) {
+      closeImageBtn.setAttribute('aria-label', '원본 닫기');
+      cropBtn.hidden = !imageInput;
+      retryPhotoBtn.hidden = !imageInput || forcePhoto;
+    }
   }
 }
 
 byId('open-image').addEventListener('click', () => imageFile.click());
+byId('open-camera').addEventListener('click', () => cameraFile.click());
 closeImageBtn.addEventListener('click', closeImage);
-imageFile.addEventListener('change', () => {
-  const file = imageFile.files[0];
-  imageFile.value = '';
-  if (file) return recognizeImage(file);
+for (const picker of [imageFile, cameraFile]) {
+  picker.addEventListener('change', () => {
+    const file = picker.files[0];
+    picker.value = '';
+    if (file) return recognizeImage(file);
+  });
+}
+cropBtn.addEventListener('click', () => {
+  if (imageInput) openFormulaCrop(imageSource, crop => recognizeImage(imageInput, { crop }), activeCrop);
+});
+retryPhotoBtn.addEventListener('click', () => {
+  if (imageInput) return recognizeImage(imageInput, { crop: activeCrop, forcePhoto: true });
+});
+otherFormulaBtn.addEventListener('click', () => {
+  if (otherChoice) showImageChoice(otherChoice, imageChoice);
 });
 window.addEventListener('paste', event => {
-  if (event.defaultPrevented || byId('help').open) return;
+  if (event.defaultPrevented || byId('help').open || cropDialog.open) return;
   const clipboard = event.clipboardData;
-  const image = Array.from(clipboard?.files || []).find(file => file.type.startsWith('image/'))
-    || Array.from(clipboard?.items || []).find(item => item.kind === 'file' && item.type.startsWith('image/'))?.getAsFile();
+  const isImage = file => file && (file.type.startsWith('image/') || isPhonePhoto(file));
+  const image = Array.from(clipboard?.files || []).find(isImage)
+    || Array.from(clipboard?.items || [], item => item.kind === 'file' && item.getAsFile()).find(isImage);
   if (!image) return;
   event.preventDefault();
   return recognizeImage(image);
@@ -326,7 +393,7 @@ window.addEventListener('drop', event => {
   const files = event.dataTransfer?.files;
   if (!files?.length) return;
   event.preventDefault();
-  if (!byId('help').open) return recognizeImage(files[0]);
+  if (!byId('help').open && !cropDialog.open) return recognizeImage(files[0]);
 });
 
 copyInputBtn.addEventListener('click', () => handleCopy(inputArea));
@@ -354,6 +421,8 @@ modeBtns.forEach(b => b.addEventListener('click', () => {
 }));
 inputArea.addEventListener('input', () => {
   // Native edits start a new undo history. Don't let the restore button erase them.
+  otherChoice = null;
+  otherFormulaBtn.hidden = true;
   undoStacks[mode].length = 0;
   handleInput();
 });

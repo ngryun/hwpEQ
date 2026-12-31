@@ -17,7 +17,7 @@ function createStorage() {
 }
 
 // A fresh page has new DOM nodes and script state. Only storage survives reloads.
-function loadPage(localStorage, readFormula) {
+function loadPage(localStorage, readFormula, imageHelpers = {}) {
   const elements = {};
   const element = () => ({
     value: "", children: [], classList: { add() {}, remove() {}, toggle() {} },
@@ -25,7 +25,10 @@ function loadPage(localStorage, readFormula) {
     addEventListener(event, handler) { this[event] = handler; },
     appendChild(child) { this.children.push(child); },
     replaceChildren() { this.children = []; },
-    setAttribute() {}, removeAttribute() {}, focus() {}, select() {}, scrollIntoView() {}, async decode() {}
+    setAttribute(name, value) { this[name] = value; },
+    removeAttribute(name) { delete this[name]; },
+    close() { this.open = false; },
+    focus() {}, select() {}, scrollIntoView() {}, async decode() {}
   });
   const modes = ["latex2hwp", "hwp2latex"].map(mode => ({ ...element(), dataset: { mode } }));
   const document = {
@@ -40,7 +43,8 @@ function loadPage(localStorage, readFormula) {
       const result = await readFormula(...args);
       return typeof result === 'string' ? { latex: result } : result;
     },
-    prepareFormulaImage: image => ({ pixels: image.src, roots: () => [], retry: () => image.src })
+    prepareFormulaImage: image => ({ pixels: image.src, roots: () => [], retry: () => image.src }),
+    ...imageHelpers
   });
   const input = elements["input-area"];
   return {
@@ -308,4 +312,171 @@ test("cancel a retry when the user starts editing without losing their input", a
   await pending;
   assert.equal(page.input.value, "new input");
   assert.equal(page.elements["image-result"].hidden, true);
+});
+
+// Simulate image preparation and model output while exercising the actual
+// candidate scoring, conversion, draft history, and event handlers.
+function photoFrame(forcePhoto = false) {
+  return {
+    photo: true, forcePhoto, pixels: "corrected", roots: () => [],
+    original: () => ({ pixels: "original" }), retry: () => "resized", handwriting: () => "handwriting"
+  };
+}
+
+test("camera selection resets the picker, accepts a repeat shot and ignores cancellation", async () => {
+  const page = loadPage(createStorage(), async () => "a+b");
+  const camera = page.elements["camera-file"];
+  let opened = 0;
+  camera.click = () => { opened++; };
+  page.elements["open-camera"].click();
+  assert.equal(opened, 1);
+  const file = new Blob(["photo"], { type: "image/jpeg" });
+  for (let i = 0; i < 2; i++) {
+    page.type("draft");
+    camera.files = [file];
+    camera.value = "photo.jpg";
+    await camera.change();
+    assert.equal(camera.value, "");
+    assert.equal(page.input.value, "a + b");
+    assert.equal(page.elements["crop-image"].hidden, false);
+    assert.equal(page.elements["retry-photo"].hidden, false);
+    const src = page.elements["image-source"].src;
+    camera.files = [];
+    await camera.change();
+    assert.equal(page.elements["image-source"].src, src);
+    assert.equal(page.input.value, "a + b");
+  }
+  page.elements["close-image"].click();
+});
+
+test("pasting a MIME-less HEIC or HEIF photo still reaches the browser decoder", async () => {
+  const page = loadPage(createStorage(), async () => "x^2");
+  for (const name of ["paper.HEIC", "note.heif"]) {
+    page.type("draft");
+    const photo = Object.assign(new Blob(["photo"]), { name });
+    let prevented = false;
+    await page.window.paste({
+      clipboardData: { files: [photo] }, preventDefault() { prevented = true; }
+    });
+    assert.equal(prevented, true);
+    assert.equal(page.input.value, "x^2");
+  }
+  page.elements["close-image"].click();
+});
+
+test("crop the original after failed OCR and keep that region on handwriting retry", async () => {
+  const options = [];
+  let confirm;
+  const page = loadPage(createStorage(), async pixels => pixels === "cropped" ? "x" : "x^2", {
+    prepareFormulaImage(image, { crop, forcePhoto }) {
+      options.push({ crop, forcePhoto });
+      if (!crop) throw new Error("영역 선택");
+      if (forcePhoto) return photoFrame(true);
+      return { pixels: "cropped" };
+    },
+    openFormulaCrop(image, onCrop) {
+      assert.equal(image, page.elements["image-source"]);
+      page.elements["crop-dialog"].open = true;
+      confirm = onCrop;
+    }
+  });
+  const region = { x: .1, y: .4, width: .6, height: .1 };
+  const { elements } = page;
+  const source = elements["image-source"];
+  const preview = elements["crop-preview"];
+  const draws = [];
+  Object.assign(source, { naturalWidth: 3000, naturalHeight: 4000 });
+  preview.getContext = () => ({ drawImage: (...args) => draws.push(args) });
+  page.type("draft");
+  await pasteImage(page);
+  assert.equal(page.input.value, "draft");
+  assert.equal(elements["crop-image"].hidden, false);
+  elements["crop-image"].click();
+  // While selecting, a second image must not silently replace the open photo.
+  page.window.paste({ clipboardData: { files: [png] }, preventDefault: assert.fail });
+  page.window.drop({ dataTransfer: { files: [png] }, preventDefault() {} });
+  elements["crop-dialog"].close();
+  await confirm(region);
+  assert.equal(page.input.value, "x");
+  assert.equal(source.hidden, true);
+  assert.equal(preview.hidden, false);
+  assert.deepEqual(draws[0].slice(0, 5), [source, 300, 1600, 1800, 400]);
+  await elements["retry-photo"].click();
+  assert.deepEqual(options, [
+    { crop: null, forcePhoto: false }, { crop: region, forcePhoto: false }, { crop: region, forcePhoto: true }
+  ]);
+  assert.equal(page.output.value, "x^{2}");
+  assert.match(elements["image-label"].textContent, /손글씨/);
+  assert.equal(elements["retry-photo"].hidden, true);
+  assert.equal(elements["other-formula"].hidden, false);
+  elements["undo-input"].click();
+  assert.equal(page.input.value, "x");
+  elements["undo-input"].click();
+  assert.equal(page.input.value, "draft");
+});
+
+test("photo candidates can be compared without rereading, and an edit clears stale alternatives", async () => {
+  const storage = createStorage();
+  const reads = [];
+  const page = loadPage(storage, async pixels => {
+    reads.push(pixels);
+    return pixels === "corrected"
+      ? { latex: "x", loss: .35, worst: .35, tokenCount: 1 }
+      : { latex: "\\frac{1}{x}", loss: .6, tokenCount: 8 };
+  }, { prepareFormulaImage: () => photoFrame() });
+  const other = page.elements["other-formula"];
+  await pasteImage(page);
+  assert.equal(other.hidden, false);
+  assert.equal(page.output.value, "{1} over {x}");
+  other.click();
+  assert.equal(page.input.value, "x");
+  assert.equal(loadPage(storage).input.value, "x");
+  other.click();
+  assert.equal(page.output.value, "{1} over {x}");
+  assert.deepEqual(reads, ["corrected", "original"]);
+  page.type("my correction");
+  assert.equal(other.hidden, true);
+  other.click();
+  assert.equal(page.input.value, "my correction");
+  page.elements["close-image"].click();
+});
+
+test("closing during the original-photo pass cancels comparisons and discards late results", async () => {
+  let finish, signal;
+  const reads = [];
+  const page = loadPage(createStorage(), (pixels, job) => {
+    reads.push(pixels);
+    if (pixels === "corrected") return { latex: "a+b", loss: 1.5 };
+    signal = job;
+    return new Promise(resolve => { finish = resolve; });
+  }, { prepareFormulaImage: () => photoFrame() });
+  page.type("previous");
+  const pending = pasteImage(page);
+  await new Promise(resolve => setImmediate(resolve));
+  const { elements } = page;
+  elements["close-image"].click();
+  assert.ok(signal.aborted);
+  finish("stale");
+  await pending;
+  assert.deepEqual(reads, ["corrected", "original"]);
+  assert.equal(page.input.value, "previous");
+  assert.equal(elements["image-source"].src, undefined);
+  assert.equal(elements["image-status"].textContent, "");
+  for (const id of ["image-result", "crop-image", "retry-photo", "other-formula"]) {
+    assert.equal(elements[id].hidden, true, id);
+  }
+});
+
+test("an undecodable photo keeps the draft and offers no actions on the previous image", async () => {
+  const page = loadPage(createStorage(), async () => "x");
+  await pasteImage(page);
+  const { elements } = page;
+  elements["image-source"].decode = async () => { throw new DOMException("invalid", "EncodingError"); };
+  await pasteImage(page);
+  assert.equal(page.input.value, "x");
+  assert.match(elements["image-status"].textContent, /JPG|PNG/);
+  for (const id of ["crop-image", "retry-photo", "other-formula", "image-source"]) {
+    assert.equal(elements[id].hidden, true, id);
+  }
+  elements["close-image"].click();
 });

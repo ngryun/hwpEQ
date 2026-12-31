@@ -65,7 +65,7 @@ function formulaPixels(data, dark) {
   return pixels;
 }
 
-function prepareFormulaImage(image) {
+function prepareFormulaImage(image, { crop, forcePhoto = false } = {}) {
   const w = image?.naturalWidth, h = image?.naturalHeight;
   if (!Number.isInteger(w) || !Number.isInteger(h) || w < 2 || h < 2) {
     throw new Error("이미지를 읽지 못했습니다. 다른 이미지를 선택해 주세요.");
@@ -74,18 +74,33 @@ function prepareFormulaImage(image) {
     throw new Error("이미지가 너무 큽니다. 수식 부분만 잘라서 다시 시도해 주세요.");
   }
 
-  // Bound the temporary canvas even for full-screen and phone screenshots.
-  const scale = Math.min(1, 2048 / Math.max(w, h));
+  // Crop before downsampling so a small equation on a full notebook page
+  // gets the same resolution as a close-up of that equation.
+  const sx = crop ? crop.x * w : 0, sy = crop ? crop.y * h : 0;
+  const sw = crop ? crop.width * w : w, sh = crop ? crop.height * h : h;
+  const scale = Math.min(1, 2048 / Math.max(sw, sh));
   const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(w * scale));
-  canvas.height = Math.max(1, Math.round(h * scale));
+  canvas.width = Math.max(1, Math.round(sw * scale));
+  canvas.height = Math.max(1, Math.round(sh * scale));
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) throw new Error("이 브라우저에서 이미지를 처리할 수 없습니다.");
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+  ctx.drawImage(image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
   const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  if (improveFormulaContrast(frame.data)) ctx.putImageData(frame, 0, 0);
+  const photo = prepareFormulaPhoto(frame, forcePhoto);
+  const original = () => {
+    if (improveFormulaContrast(frame.data)) ctx.putImageData(frame, 0, 0);
+    return prepareFormulaFrame(canvas, frame);
+  };
+  if (photo) {
+    const prepared = prepareFormulaFrame(photo.canvas, photo.frame);
+    return { ...prepared, photo: true, forcePhoto, angle: photo.angle, original };
+  }
+  return original();
+}
+
+function prepareFormulaFrame(canvas, frame) {
   const box = formulaBounds(frame.data, canvas.width, canvas.height);
   const layout = detectMatrixLayout(frame.data, canvas.width, canvas.height, box);
 
@@ -96,18 +111,33 @@ function prepareFormulaImage(image) {
   output.width = output.height = size;
   const target = output.getContext("2d");
   if (!target) throw new Error("이 브라우저에서 이미지를 처리할 수 없습니다.");
-  function render(padX, padY = padX, area = box) {
+  function render(padX, padY = padX, area = box, cut = null) {
     target.fillStyle = box.dark ? "#000" : "#fff";
     target.fillRect(0, 0, size, size);
     target.imageSmoothingQuality = "high";
-    target.drawImage(canvas, area.left, area.top, area.width, area.height,
-      padX, padY, size - 2 * padX, size - 2 * padY);
+    if (cut === null) {
+      target.drawImage(canvas, area.left, area.top, area.width, area.height,
+        padX, padY, size - 2 * padX, size - 2 * padY);
+    } else {
+      // Widen only the verified blank gutter. Preserve the ink on both sides.
+      const scale = (size - 2 * padX) / (area.width * 1.3);
+      const left = cut - area.left, right = area.width - left;
+      target.drawImage(canvas, area.left, area.top, left, area.height,
+        padX, padY, left * scale, size - 2 * padY);
+      target.drawImage(canvas, cut, area.top, right, area.height,
+        size - padX - right * scale, padY, right * scale, size - 2 * padY);
+    }
     return formulaPixels(target.getImageData(0, 0, size, size).data, box.dark);
   }
   // For roots over stacked fractions, the square stretch can hide a tiny
   // index against the radical. Keep more of the horizontal separation.
   return {
-    pixels: render(8), layout,
+    pixels: render(8), layout, box,
+    separatedColumns: rows => {
+      const cut = photoColumnGap(frame, box, rows);
+      return cut === null ? null : render(8, 8, box, cut);
+    },
+    handwriting: () => render(12, 54),
     retry: latex => /\\sqrt\{/.test(latex) && /\\[dt]?frac\b/.test(latex) && !layout
       ? render(8, 80) : render(24),
     roots: () => findFormulaRoots(frame.data, canvas.width, canvas.height, box),
