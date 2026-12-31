@@ -559,20 +559,41 @@ class LatexParser {
     const env = latexEnvironmentAt(this.tokens, this.pos);
     if (!env) return { type: "Literal", value: "begin" };
     this.pos = env.end;
-    const envName = env.name.toLowerCase().replace(/\*$/, "");
+    const name = env.name.replace(/\*$/, "");
+    const envName = name.toLowerCase();
 
     let alignSpec = null;
+    let matrixAlign = null;
     if (envName === "array" && this.matchSymbol("{")) {
       this.next();
       let raw = "";
       while (!this.matchSymbol("}") && this.peek().type !== TokenType.EOF) raw += this.next().value;
       if (this.matchSymbol("}")) this.next();
       alignSpec = raw;
+    } else if (/^[pbBvV]?matrix\*$/.test(env.name) && this.matchSymbol("[")) {
+      // A single alignment option applies to every column. Other brackets are cell data.
+      const option = this.tokens[this.pos + 1];
+      if (option?.type === TokenType.IDENT && !option.controlWord && /^[lcr]$/.test(option.value)
+          && this.tokens[this.pos + 2]?.value === "]") {
+        matrixAlign = option.value;
+        this.pos += 3;
+      }
     }
 
     const { rows, end } = parseTableRows(this.tokens, this.pos, LatexParser, { envName: env.name });
     this.pos = end;
-    return { type: "BeginEnv", envName, rows, alignSpec };
+    const node = { type: "BeginEnv", envName, rows, alignSpec };
+    if (matrixAlign) {
+      const width = rows.reduce((max, row) => Math.max(max, row.length), 0);
+      node.columnAlignSpec = matrixAlign.repeat(width);
+    }
+    // Bmatrix and Vmatrix use braces and double bars, unlike bmatrix and vmatrix.
+    if (name === "Bmatrix" || name === "Vmatrix") {
+      const [leftDelim, rightDelim] = name === "Bmatrix" ? ["\\left\\{", "\\right\\}"] : ["\\left\\|", "\\right\\|"];
+      node.envName = "matrix";
+      return { type: "Bracket", leftDelim, rightDelim, content: node };
+    }
+    return node;
   }
 
   maybeParseSubSup(base) {

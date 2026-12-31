@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <defs>
+    <linearGradient id="petal" x2=".2" y2="1">
+      <stop stop-color="#ff98b7"/><stop offset="1" stop-color="#ea4273"/>
+    </linearGradient>
+    <path id="p" fill="url(#petal)" d="M24 25C18 21 10 9 20 2q1-.7 2 .1l2 2.5 2-2.5q1-.8 2-.1c10 7 2 19-4 23"/>
+    <g id="stamen" fill="white"><path d="M24 24l-1-6h2z"/><circle cx="24" cy="17.6" r="1.4"/></g>
+  </defs>
+  <g transform="rotate(12 24 24)">
+    <use href="#p"/><use href="#p" transform="rotate(72 24 24)"/><use href="#p" transform="rotate(144 24 24)"/>
+    <use href="#p" transform="rotate(216 24 24)"/><use href="#p" transform="rotate(288 24 24)"/>
+    <circle cx="24" cy="24" r="3.4" fill="white"/>
+    <use href="#stamen"/><use href="#stamen" transform="rotate(72 24 24)"/><use href="#stamen" transform="rotate(144 24 24)"/>
+    <use href="#stamen" transform="rotate(216 24 24)"/><use href="#stamen" transform="rotate(288 24 24)"/>
+  </g>
+</svg>

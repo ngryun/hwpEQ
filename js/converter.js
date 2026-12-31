@@ -62,7 +62,7 @@ function formatHwpLeftRight(leftDelim, content, rightDelim) {
 }
 
 function envNameToHwp(node) {
-  if (node.envName === "vmatrix") return { envName: "dmatrix" };
+  if (node.envName === "vmatrix") return { envName: "dmatrix", columnAlignSpec: node.columnAlignSpec };
   if (["align", "aligned", "split"].includes(node.envName)) return { envName: "eqalign" };
   if (node.envName === "array") {
     const cleanAlign = sanitizeArrayAlignSpec(node.alignSpec);
@@ -314,7 +314,7 @@ function toHwpEqn(node) {
         const matrixAlign = sanitizeArrayAlignSpec(node.content.alignSpec);
         if (matrixAlign && matrixAlign.length > 1) {
           const envName = bracketDelimitersToHwpMatrixEnv(node.leftDelim, node.rightDelim);
-          return formatHwpMatrixColumnMode(envName, node.content.rows, matrixAlign);
+          if (envName) return formatHwpMatrixColumnMode(envName, node.content.rows, matrixAlign);
         }
       }
       const content = toHwpEqn(node.content);

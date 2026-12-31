@@ -83,7 +83,7 @@ function bracketDelimitersToHwpMatrixEnv(leftDelim, rightDelim) {
   if ((leftDelim === "\\left(" || leftDelim === "(") && (rightDelim === "\\right)" || rightDelim === ")")) return "pmatrix";
   if ((leftDelim === "\\left[" || leftDelim === "[") && (rightDelim === "\\right]" || rightDelim === "]")) return "bmatrix";
   if ((leftDelim === "\\left|" || leftDelim === "|") && (rightDelim === "\\right|" || rightDelim === "|")) return "dmatrix";
-  return "matrix";
+  return null; // Other delimiters must stay around the array, e.g. \left\{ ... \right.
 }
 
 function renderLatexEnvRows(rows) {
@@ -102,7 +102,10 @@ function formatHwpMatrixColumnMode(envName, rows, alignSpec) {
     const keyword = alignToHwpColumnKeyword(normalizedAlign[columnIndex] || "c");
     const entries = [];
     for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
-      entries.push(toHwpEqn(rows[rowIndex][columnIndex] || { type: "Literal", value: "" }));
+      const value = toHwpEqn(rows[rowIndex][columnIndex] || { type: "Literal", value: "" });
+      // Hancom places adjacent lcol/col/rcol blocks flush together. The space
+      // must go inside each cell: a separator between blocks drops columns.
+      entries.push(columnIndex && value ? "~ " + value : value);
     }
     columns.push(`${keyword}{${entries.join(" # ")}}`);
   }
@@ -124,7 +127,7 @@ function latexEnvironmentAt(tokens, start) {
 
 // A cell boundary belongs to this table only outside groups and nested environments.
 // Visible delimiters such as |x| and [0,1) do not open groups.
-function parseTableRows(tokens, start, ParserClass, { envName, column = false } = {}) {
+function parseTableRows(tokens, start, ParserClass, { envName, columnIndex = null } = {}) {
   const rows = [];
   let row = [];
   let cellStart = start;
@@ -134,6 +137,11 @@ function parseTableRows(tokens, start, ParserClass, { envName, column = false } 
   let i = start;
 
   function finishCell() {
+    // LaTeX arrays have their own intercolumn gap. Remove just the generated
+    // "~ " prefix, preserving extra spacing and the contents of the first column.
+    if (columnIndex > 0 && cellStart + 1 < i && tokens[cellStart].value === "~" && tokens[cellStart + 1].spaceBefore) {
+      cellStart++;
+    }
     row.push(parseTokenSlice(ParserClass, tokens.slice(cellStart, i)));
     cellStart = i + 1;
   }
@@ -174,7 +182,7 @@ function parseTableRows(tokens, start, ParserClass, { envName, column = false } 
       else if (!latex) return finish(i + 1);
     } else if (depth === 0 && !nested.length) {
       if (token.value === "\\\\" || (!latex && token.value === "#")) finishRow();
-      else if (!column && token.value === "&") finishCell();
+      else if (columnIndex === null && token.value === "&") finishCell();
     }
   }
   // During live input the closing brace or \end may not have been typed yet.

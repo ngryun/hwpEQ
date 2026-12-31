@@ -282,6 +282,8 @@ function tokenizeHwpEqn(input) {
 function tokenizeLatex(input) {
   const tokens = [];
   let i = 0;
+  // Only a length after \\ is row spacing. Keep bracketed expressions such as [0,1].
+  const rowSpacing = /\s*\[\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s*(?:pt|pc|in|bp|cm|mm|dd|cc|sp|em|ex|mu)\s*\]/y;
   const stopChars = "^_{}()#&~'/,.-+*=|[]\\<>\"";
   while (i < input.length) {
     const ch = input[i];
@@ -310,6 +312,8 @@ function tokenizeLatex(input) {
       if (ch === "\\" && i + 1 < input.length && input[i + 1] === "\\") {
         tokens.push({ type: TokenType.SYMBOL, value: "\\\\" });
         i += 2;
+        rowSpacing.lastIndex = i;
+        if (rowSpacing.test(input)) i = rowSpacing.lastIndex;
         continue;
       }
       if (ch === "\\") {

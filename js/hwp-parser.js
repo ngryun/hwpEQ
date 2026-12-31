@@ -653,20 +653,20 @@ class HwpParser {
     if (wrapped && this.matchSymbol("{")) this.next();
     const columns = [];
     while (this.peek().type === TokenType.KEYWORD && ["COL","LCOL","RCOL"].includes(this.peek().value)) {
-      columns.push(this.parseMatrixColumnGroup());
+      columns.push(this.parseMatrixColumnGroup(columns.length));
     }
     if (wrapped && this.matchSymbol("}")) this.next();
     const { rows, columnAlignSpec } = transposeHwpMatrixColumns(columns);
     return this.maybeParseSubSup({ type: "BeginEnv", envName, rows, columnAlignSpec, columnMode: true });
   }
 
-  parseMatrixColumnGroup() {
+  parseMatrixColumnGroup(columnIndex) {
     const alignKeyword = this.next().value;
     if (!this.matchSymbol("{")) {
       return { align: hwpColumnKeywordToAlign(alignKeyword), entries: [{ type: "Literal", value: "" }] };
     }
     this.next();
-    const { rows, end } = parseTableRows(this.tokens, this.pos, HwpParser, { column: true });
+    const { rows, end } = parseTableRows(this.tokens, this.pos, HwpParser, { columnIndex });
     this.pos = end;
     return {
       align: hwpColumnKeywordToAlign(alignKeyword),

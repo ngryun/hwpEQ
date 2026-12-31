@@ -21,10 +21,11 @@ function loadPage(localStorage) {
   const elements = {};
   const element = () => ({
     value: "", children: [], classList: { add() {}, remove() {}, toggle() {} },
+    style: { setProperty(name, value) { this[name] = value; } },
     addEventListener(event, handler) { this[event] = handler; },
     appendChild(child) { this.children.push(child); },
     replaceChildren() { this.children = []; },
-    setAttribute() {}, focus() {}
+    setAttribute() {}, focus() {}, select() {}
   });
   const modes = ["latex2hwp", "hwp2latex"].map(mode => ({ ...element(), dataset: { mode } }));
   const document = {
@@ -32,14 +33,100 @@ function loadPage(localStorage) {
     querySelectorAll: () => modes,
     createElement: element
   };
-  script.runInNewContext({ ...converter, localStorage, document, window: {} });
+  const window = element();
+  script.runInNewContext({ ...converter, localStorage, document, window });
   const input = elements["input-area"];
   return {
-    input, output: elements["output-area"], elements,
+    input, output: elements["output-area"], elements, window,
     type(value) { input.value = value; input.input(); },
     latex: modes[0].click, hwp: modes[1].click
   };
 }
+
+test("the initial example is optional, and clearing it survives a reload", () => {
+  const storage = createStorage();
+  const page = loadPage(storage);
+  const sample = page.input.value;
+  assert.match(sample, /\\frac/);
+  assert.equal(storage.getItem("hwpeq:latex2hwp"), null);
+  page.hwp();
+  page.latex();
+  page.elements["example-chips"].children[0].click();
+  assert.equal(loadPage(storage).input.value, sample);
+  page.elements["clear-input"].click();
+  assert.equal(loadPage(storage).input.value, "");
+  assert.equal(page.elements["swap-btn"].disabled, true);
+  assert.equal(page.elements["download-image"].disabled, true);
+});
+
+test("swap edits the converted result and can restore the previous destination draft", () => {
+  const storage = createStorage();
+  const page = loadPage(storage);
+  page.hwp();
+  page.type("  a over b  ");
+  page.latex();
+  page.type("\\sqrt{x}");
+  page.elements["swap-btn"].click();
+  assert.equal(page.input.value, "sqrt{x}");
+  assert.equal(page.output.value, "\\sqrt{x}");
+  assert.equal(loadPage(storage).input.value, "sqrt{x}");
+  page.elements["undo-input"].click();
+  assert.equal(loadPage(storage).input.value, "  a over b  ");
+  assert.equal(page.output.value, "\\frac{a}{b}");
+  page.latex();
+  assert.equal(page.input.value, "\\sqrt{x}");
+  assert.ok(page.elements["undo-input"].hidden);
+});
+
+test("undo walks back examples and clear, and never discards a subsequent manual edit", () => {
+  const storage = createStorage();
+  const page = loadPage(storage);
+  const undo = page.elements["undo-input"];
+  const chips = page.elements["example-chips"].children;
+  page.type("  unfinished_{");
+  chips[1].click();
+  const example = page.input.value;
+  page.elements["clear-input"].click();
+  assert.equal(undo.hidden, false);
+  undo.click();
+  assert.equal(page.input.value, example);
+  undo.click();
+  assert.equal(page.input.value, "  unfinished_{");
+  assert.equal(loadPage(storage).input.value, page.input.value);
+  chips[2].click();
+  page.type("y^2");
+  assert.ok(undo.hidden);
+  undo.click();
+  assert.equal(page.input.value, "y^2");
+});
+
+test("an inactive draft updated in another tab can be restored after a swap", () => {
+  const storage = createStorage();
+  const page = loadPage(storage);
+  page.type("z^3");
+  page.window.storage({ key: "hwpeq:hwp2latex", newValue: "a over b" });
+  assert.equal(page.input.value, "z^3");
+  page.elements["swap-btn"].click();
+  page.elements["undo-input"].click();
+  assert.equal(page.input.value, "a over b");
+  assert.equal(loadPage(storage).input.value, "a over b");
+});
+
+test("preview zoom is bounded and reset leaves the equation untouched", () => {
+  const page = loadPage(createStorage());
+  const { elements } = page;
+  const output = page.output.value;
+  for (let n = 0; n < 12; n++) elements["zoom-in"].click();
+  assert.equal(elements.preview.style["--zoom"], 2);
+  assert.equal(elements["zoom-in"].disabled, true);
+  for (let n = 0; n < 18; n++) elements["zoom-out"].click();
+  assert.equal(elements.preview.style["--zoom"], 0.5);
+  assert.equal(elements["zoom-out"].disabled, true);
+  elements["zoom-reset"].click();
+  assert.equal(elements.preview.style["--zoom"], 1);
+  assert.equal(elements["zoom-reset"].textContent, "100%");
+  assert.equal(page.output.value, output);
+});
 
 test("reload restores the active direction, original whitespace and converted output", () => {
   const storage = createStorage();

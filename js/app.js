@@ -1,21 +1,31 @@
-// ═══════════════════════════════════════════════════════════
-// App Logic (UI & Event Handling)
-// ═══════════════════════════════════════════════════════════
-const inputArea = document.getElementById('input-area');
-const outputArea = document.getElementById('output-area');
-const inputLabel = document.getElementById('input-label');
-const outputLabel = document.getElementById('output-label');
-const preview = document.getElementById('preview');
+const byId = id => document.getElementById(id);
+const inputArea = byId('input-area');
+const outputArea = byId('output-area');
+const preview = byId('preview');
 const modeBtns = document.querySelectorAll('.mode-btn');
-const convertBtn = document.getElementById('convert-btn');
-const exampleChips = document.getElementById('example-chips');
-const copyImageBtn = document.getElementById('copy-image');
+const swapBtn = byId('swap-btn');
+const undoBtn = byId('undo-input');
+const exampleChips = byId('example-chips');
+const copyImageBtn = byId('copy-image');
+const downloadBtn = byId('download-image');
+const copyInputBtn = byId('copy-input');
+const copyOutputBtn = byId('copy-output');
+const clearInputBtn = byId('clear-input');
+const copyStatus = byId('copy-status');
+const draftStatus = byId('draft-status');
 
-const copyInputBtn = document.getElementById('copy-input');
-const copyOutputBtn = document.getElementById('copy-output');
-const clearInputBtn = document.getElementById('clear-input');
-const copyStatus = document.getElementById('copy-status');
-const draftStatus = document.getElementById('draft-status');
+const examples = [
+  { name: '근의 공식', latex: 'x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}', hwp: 'x = {-b +- sqrt{b^2 - 4ac}} over {2a}' },
+  { name: '분수', latex: '\\frac{y^2}{z}', hwp: 'y^2 over z' },
+  { name: '제곱근', latex: '\\sqrt{a + b}', hwp: 'sqrt {a + b}' },
+  { name: '정적분', latex: '\\int_1^2 x^3\\,dx', hwp: 'int_1^2 {x^3} ` dx' },
+  { name: '합', latex: '\\sum_{k=1}^{n} k^2', hwp: 'sum_{k=1}^n k^2' },
+  { name: '다항식', latex: 'x^{2} + y^{2}', hwp: 'x^2 + y^2' },
+  { name: '삼각함수', latex: 'a \\sin x', hwp: 'a sinx' },
+  { name: '극한', latex: '\\lim_{x \\to 0} \\frac{\\sin x}{x}', hwp: 'lim_{x->0} {sin x} over x' },
+  { name: '연립방정식', latex: '\\begin{cases} x+y=3 \\\\ x-y=1 \\end{cases}', hwp: 'cases{x+y=3 # x-y=1}' },
+  { name: '행렬', latex: '\\left[\\begin{array}{lr} a & b \\\\ c & d \\end{array}\\right]', hwp: 'bmatrix{lcol{a # c} rcol{~ b # ~ d}}' },
+];
 
 // Separate keys keep an edit in one direction from overwriting the other draft.
 const storagePrefix = 'hwpeq:';
@@ -24,6 +34,7 @@ const drafts = {
   latex2hwp: readSaved('latex2hwp'),
   hwp2latex: readSaved('hwp2latex'),
 };
+const undoStacks = { latex2hwp: [], hwp2latex: [] };
 
 function showStorageWarning() {
   draftStatus.textContent = '자동 저장을 사용할 수 없습니다. 새로고침 전에 수식을 복사해 주세요.';
@@ -44,7 +55,6 @@ function saveValue(key, value) {
     if (value === '') localStorage.removeItem(storagePrefix + key);
     else localStorage.setItem(storagePrefix + key, value);
   } catch {
-    // Storage can be blocked or full. Keep converting with the in-memory drafts.
     showStorageWarning();
   }
 }
@@ -53,37 +63,40 @@ function handleInput() {
   // Save the exact source, including whitespace and unfinished expressions.
   drafts[mode] = inputArea.value;
   saveValue(mode, drafts[mode]);
-  // Another tab may have changed the active direction since this one opened.
   saveValue('mode', mode);
   convert();
 }
 
-const examples = [
-  { name: '다항식', latex: 'x^{2} + y^{2}', hwp: 'x^2 + y^2' },
-  { name: '분수', latex: '\\frac{y^2}{z}', hwp: 'y^2 over z' },
-  { name: '삼각함수', latex: 'a \\sin x', hwp: 'a sinx' },
-  { name: '정적분', latex: '\\int_1^2 x^3\\,dx', hwp: 'int_1^2 {x^3} ` dx' },
-  { name: '제곱근', latex: '\\sqrt{a + b}', hwp: 'sqrt {a + b}' },
-  { name: '합', latex: '\\sum_{k=1}^{n} k^2', hwp: 'sum_{k=1}^n k^2' },
-  { name: '연립방정식', latex: '\\begin{cases} x+y=3 \\\\ x-y=1 \\end{cases}', hwp: 'cases{x+y=3 # x-y=1}' },
-  { name: '행렬', latex: '\\left[\\begin{array}{lr} a & b \\\\ c & d \\end{array}\\right]', hwp: 'bmatrix{lcol{a # c} rcol{b # d}}' },
-];
+// Programmatic textarea replacements do not participate in browser undo.
+// Keep a short, in-memory history of replacements, separate from native typing.
+function replaceDraft(value, target = mode) {
+  if (drafts[target] !== value) {
+    const stack = undoStacks[target];
+    stack.push(drafts[target]);
+    if (stack.length > 10) stack.shift();
+  }
+  drafts[target] = value;
+  saveValue(target, value);
+  setMode(target);
+  inputArea.focus();
+}
 
 function setMode(nextMode) {
-  if (mode === nextMode) return;
   if (mode) saveValue('mode', nextMode);
-  mode = nextMode;
-  modeBtns.forEach(btn => {
-    const active = btn.dataset.mode === mode;
-    btn.classList.toggle('active', active);
-    btn.setAttribute('aria-pressed', String(active));
-  });
-  const fromHwp = mode === 'hwp2latex';
-  inputLabel.textContent = fromHwp ? 'HWP 입력' : 'LaTeX 입력';
-  outputLabel.textContent = fromHwp ? 'LaTeX 결과' : 'HWP 결과';
-  inputArea.placeholder = fromHwp ? 'x times 3 + y^2 over z' : '\\frac{y^2}{z} + \\int_{1}^{2} {x^3}';
+  if (mode !== nextMode) {
+    mode = nextMode;
+    modeBtns.forEach(btn => {
+      const active = btn.dataset.mode === mode;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+    const fromHwp = mode === 'hwp2latex';
+    byId('input-title').textContent = fromHwp ? 'HWP 입력' : 'LaTeX 입력';
+    byId('output-title').textContent = fromHwp ? 'LaTeX 결과' : 'HWP 결과';
+    inputArea.placeholder = (fromHwp ? 'HWP' : 'LaTeX') + ' 수식을 입력하거나 붙여넣으세요.';
+    renderExamples();
+  }
   inputArea.value = drafts[mode];
-  renderExamples();
   convert();
 }
 
@@ -103,38 +116,42 @@ function renderExamples() {
       katex.render(ex.latex, formula, { throwOnError: false });
       chip.appendChild(formula);
     }
-    chip.addEventListener('click', () => {
-      inputArea.value = value;
-      handleInput();
-      inputArea.focus();
-    });
+    chip.addEventListener('click', () => replaceDraft(value));
     exampleChips.appendChild(chip);
   }
 }
 
 function convert() {
   const input = inputArea.value.trim();
+  const fromHwp = mode === 'hwp2latex';
   copyStatus.textContent = '';
   clearInputBtn.disabled = !inputArea.value;
   copyInputBtn.disabled = !input;
-  copyOutputBtn.disabled = true;
-  copyImageBtn.disabled = true;
-  outputArea.value = '';
+  undoBtn.hidden = !undoStacks[mode].length;
+  byId('input-count').textContent = inputArea.value.length + '자';
+  for (const chip of exampleChips.children) {
+    chip.classList.toggle('selected', chip.title === input);
+  }
+
+  let result = '';
+  let failed = false;
+  try {
+    if (input) result = fromHwp ? convertHwpToLatex(input) : convertLatexToHwp(input);
+  } catch {
+    failed = true;
+  }
+  outputArea.value = result;
+  byId('output-count').textContent = result.length + '자';
+  copyOutputBtn.disabled = swapBtn.disabled = !result;
+  copyImageBtn.disabled = downloadBtn.disabled = true;
   preview.replaceChildren();
   preview.classList.remove('preview-error');
-  if (!input) return;
-
-  const fromHwp = mode === 'hwp2latex';
-  try {
-    outputArea.value = fromHwp ? convertHwpToLatex(input) : convertLatexToHwp(input);
-    copyOutputBtn.disabled = !outputArea.value;
-  } catch (error) {
+  if (failed) {
     preview.classList.add('preview-error');
     preview.textContent = '변환하지 못했습니다. 수식의 길이와 괄호를 확인해 주세요.';
     return;
   }
-
-  const latex = fromHwp ? outputArea.value : normalizeLatexInput(input);
+  const latex = fromHwp ? result : normalizeLatexInput(input);
   if (!latex) return;
   if (!window.katex) {
     preview.textContent = '미리보기를 불러올 수 없습니다. 텍스트 변환은 계속 사용할 수 있습니다.';
@@ -142,101 +159,120 @@ function convert() {
   }
   try {
     katex.render(latex, preview, { throwOnError: true, displayMode: true });
-    copyImageBtn.disabled = !preview.querySelector('.katex');
+    copyImageBtn.disabled = downloadBtn.disabled = !preview.querySelector('.katex');
   } catch (error) {
     preview.classList.add('preview-error');
-    preview.textContent = '미리보기를 표시할 수 없습니다. 수식의 괄호와 명령어를 확인해 주세요.';
+    const command = latex.slice(error.position).match(/^\\[a-zA-Z]+/);
+    preview.textContent = command
+      ? '미리보기를 표시할 수 없습니다. ' + command[0] + ' 명령어와 인수를 확인해 주세요.'
+      : '미리보기를 표시할 수 없습니다. 수식의 괄호와 명령어를 확인해 주세요.';
   }
 }
 
-const CHECK_ICON = '<polyline points="20 6 9 17 4 12"/>';
-const CROSS_ICON = '<path d="M18 6L6 18M6 6l12 12"/>';
-const flashTimers = new WeakMap();
-
-// Temporarily shows a result label/icon on a button, then restores its original content.
-function flashButton(btn, label, { icon = CHECK_ICON, className = 'copied' } = {}) {
-  const span = btn.querySelector('span');
-  const svg = btn.querySelector('svg');
-  if (!flashTimers.has(btn)) {
-    btn.dataset.label = span.textContent;
-    btn.dataset.icon = svg.innerHTML;
-  }
-  clearTimeout(flashTimers.get(btn));
-  btn.classList.remove('copied', 'failed');
-  btn.classList.add(className);
-  span.textContent = label;
-  svg.innerHTML = icon;
-  flashTimers.set(btn, setTimeout(() => {
-    btn.classList.remove(className);
-    span.textContent = btn.dataset.label;
-    svg.innerHTML = btn.dataset.icon;
-    flashTimers.delete(btn);
-  }, 1500));
+let zoom = 100;
+function setZoom(percent) {
+  zoom = Math.max(50, Math.min(200, percent));
+  preview.style.setProperty('--zoom', zoom / 100);
+  byId('zoom-reset').textContent = zoom + '%';
+  byId('zoom-out').disabled = zoom === 50;
+  byId('zoom-in').disabled = zoom === 200;
 }
 
-async function handleCopy(btn, textarea) {
-  const text = textarea.value.trim();
-  if (!text) return;
-  copyStatus.textContent = '';
+let statusTimer;
+function notify(message) {
+  clearTimeout(statusTimer);
+  copyStatus.textContent = message;
+  statusTimer = setTimeout(() => { copyStatus.textContent = ''; }, 3000);
+}
+
+async function handleCopy(textarea) {
+  const text = textarea.value;
+  if (!text.trim()) return;
   try {
     await navigator.clipboard.writeText(text);
-    flashButton(btn, '복사 완료');
+    notify(textarea === inputArea ? '입력 수식을 복사했습니다.' : '변환 결과를 복사했습니다.');
   } catch {
+    if (textarea.value !== text) return;
     textarea.focus();
     textarea.select();
-    copyStatus.textContent = '자동 복사가 차단되어 수식을 선택했습니다. 기기의 복사 기능을 사용하세요.';
+    notify('자동 복사가 차단되어 수식을 선택했습니다. 기기의 복사 기능을 사용하세요.');
   }
 }
 
-function downloadBlob(blob, filename) {
+function downloadBlob(blob) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = filename;
+  link.download = 'equation.png';
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-// Copies the preview as a PNG. Falls back to saving the file when the browser
-// cannot put images on the clipboard (or the user denies clipboard access).
-async function handleCopyImage(btn) {
-  const katexElement = preview.querySelector('.katex');
-  if (!katexElement) return;
-  // ClipboardItem gets the pending PNG so write() is still called within the click (required by Safari).
-  const pngPromise = renderEquationToPng(katexElement);
-  try {
-    if (!navigator.clipboard || !navigator.clipboard.write || typeof ClipboardItem === 'undefined') {
-      throw new Error('Image clipboard not supported');
-    }
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngPromise })]);
-    flashButton(btn, '복사 완료');
-  } catch (clipboardError) {
+async function exportImage(copy) {
+  const formula = preview.querySelector('.katex');
+  if (!formula) return;
+  // Pass the pending PNG to write() during the click to keep Safari's user activation.
+  const png = renderEquationToPng(formula);
+  if (copy && navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
     try {
-      downloadBlob(await pngPromise, 'equation.png');
-      flashButton(btn, 'PNG 저장');
-    } catch (renderError) {
-      console.error(renderError);
-      flashButton(btn, '복사 실패', { icon: CROSS_ICON, className: 'failed' });
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+      notify('수식 이미지를 복사했습니다.');
+      return;
+    } catch {
+      // Download the same PNG if clipboard access was denied.
     }
+  }
+  try {
+    downloadBlob(await png);
+    notify(copy ? '이미지 복사가 차단되어 PNG 파일로 저장합니다.' : 'PNG 파일로 저장합니다.');
+  } catch {
+    notify('이미지를 만들지 못했습니다. 수식의 길이와 글꼴 로딩 상태를 확인해 주세요.');
   }
 }
 
-copyInputBtn.addEventListener('click', () => handleCopy(copyInputBtn, inputArea));
-copyOutputBtn.addEventListener('click', () => handleCopy(copyOutputBtn, outputArea));
-copyImageBtn.addEventListener('click', () => handleCopyImage(copyImageBtn));
-clearInputBtn.addEventListener('click', () => {
-  inputArea.value = '';
+copyInputBtn.addEventListener('click', () => handleCopy(inputArea));
+copyOutputBtn.addEventListener('click', () => handleCopy(outputArea));
+copyImageBtn.addEventListener('click', () => exportImage(true));
+downloadBtn.addEventListener('click', () => exportImage(false));
+clearInputBtn.addEventListener('click', () => replaceDraft(''));
+undoBtn.addEventListener('click', () => {
+  if (!undoStacks[mode].length) return;
+  inputArea.value = undoStacks[mode].pop();
   handleInput();
   inputArea.focus();
 });
-
+swapBtn.addEventListener('click', () => {
+  if (outputArea.value) replaceDraft(outputArea.value, mode === 'latex2hwp' ? 'hwp2latex' : 'latex2hwp');
+});
+byId('zoom-in').addEventListener('click', () => setZoom(zoom + 10));
+byId('zoom-out').addEventListener('click', () => setZoom(zoom - 10));
+byId('zoom-reset').addEventListener('click', () => setZoom(100));
+byId('show-help').addEventListener('click', () => byId('help').showModal());
 modeBtns.forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
-convertBtn.addEventListener('click', convert);
-inputArea.addEventListener('input', handleInput);
-if (!window.katex) {
-  document.getElementById('katex-script').addEventListener('load', () => {
-    renderExamples();
-    convert();
-  });
+inputArea.addEventListener('input', () => {
+  // Native edits start a new undo history. Don't let the restore button erase them.
+  undoStacks[mode].length = 0;
+  handleInput();
+});
+
+// Pick up changes to the other direction without disturbing an active editor.
+window.addEventListener('storage', event => {
+  const other = mode === 'latex2hwp' ? 'hwp2latex' : 'latex2hwp';
+  if (event.key === storagePrefix + other || event.key === null) {
+    drafts[other] = event.newValue ?? '';
+    undoStacks[other].length = 0;
+  }
+});
+
+// A cleared draft has a saved mode. Show the introductory example only on a fresh visit.
+const savedMode = readSaved('mode');
+if (!savedMode && !drafts.latex2hwp && !drafts.hwp2latex) {
+  drafts.latex2hwp = examples[0].latex;
+  const selectExample = () => {
+    if (inputArea.value === examples[0].latex) inputArea.select();
+  };
+  inputArea.addEventListener('focus', selectExample, { once: true });
+  // WebKit can move the caret again after the first click's default action.
+  inputArea.addEventListener('click', () => setTimeout(selectExample, 0), { once: true });
 }
-setMode(readSaved('mode') === 'hwp2latex' ? 'hwp2latex' : 'latex2hwp');
+setMode(savedMode === 'hwp2latex' ? 'hwp2latex' : 'latex2hwp');

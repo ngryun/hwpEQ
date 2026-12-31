@@ -304,7 +304,7 @@ const LATEX_TO_HWP = [
   ["\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}", "pmatrix{1 & 2 # 3 & 4}"],
   ["\\begin{vmatrix} a & b \\\\ c & d \\end{vmatrix}", "dmatrix{a & b # c & d}"],
   ["\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}", "eqalign{a & = b # c & = d}"],
-  ["\\left[\\begin{array}{lr} a & b \\\\ c & d \\end{array}\\right]", "bmatrix{lcol{a # c} rcol{b # d}}"],
+  ["\\left[\\begin{array}{lr} a & b \\\\ c & d \\end{array}\\right]", "bmatrix{lcol{a # c} rcol{~ b # ~ d}}"],
 ];
 
 const LATEX_TO_HWP_FIXES = [
@@ -327,6 +327,17 @@ const LATEX_TO_HWP_FIXES = [
   ["\\begin{pmatrix}a&b\\\\c&d", "pmatrix{a & b # c & d}"],
   ["\\begin{aligned}a&=\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}\\\\b&=3\\end{aligned}",
     "eqalign{a & = pmatrix{1 & 2 # 3 & 4} # b & = 3}"],
+  // Matrix names are case-sensitive. Arrays with a custom delimiter must keep it.
+  ["\\begin{bmatrix}a&b\\\\c&d\\end{bmatrix}", "bmatrix{a & b # c & d}"],
+  ["\\begin{Bmatrix}a&b\\\\c&d\\end{Bmatrix}", "LEFT { matrix{a & b # c & d} RIGHT }"],
+  ["\\begin{Vmatrix}a&b\\\\c&d\\end{Vmatrix}", "LEFT VERT matrix{a & b # c & d} RIGHT VERT"],
+  ["\\left\\{\\begin{array}{ll}x&x>0\\\\-x&x<0\\end{array}\\right.",
+    "LEFT { matrix{lcol{x # -x} lcol{~ x > 0 # ~ x < 0}} RIGHT ."],
+  ["\\left\\langle\\begin{array}{lr}a&b\\\\c&d\\end{array}\\right\\rangle",
+    "LEFT < matrix{lcol{a # c} rcol{~ b # ~ d}} RIGHT >"],
+  // Explicit row spacing is layout only. A bracketed interval is still a cell.
+  ["\\begin{cases}a&x>0\\\\[4pt]b&x<0\\end{cases}", "cases{a & x > 0 # b & x < 0}"],
+  ["\\begin{pmatrix}a\\\\[-.5em]b\\\\ [0,1]\\end{pmatrix}", "pmatrix{a # b # [0 , 1]}"],
   // Command names must not merge with neighbouring letters
   ["\\pi r^2", "pi r^{2}"],
   ["x \\in A", "x in A"],
@@ -413,6 +424,10 @@ const LATEX_TO_HWP_SPEC_COMMANDS = [
 
 // LaTeX -> HWP -> LaTeX must come back to an equivalent expression.
 const LATEX_ROUND_TRIPS = [
+  ["\\begin{array}{lr}a&-2\\\\b&\\frac{1}{x}\\end{array}",
+    "\\begin{array}{lr} a & -2 \\\\ b & \\frac{1}{x} \\end{array}"],
+  ["\\begin{array}{lr}a&~b\\\\c&d\\end{array}",
+    "\\begin{array}{lr} a & ~b \\\\ c & d \\end{array}"],
   ["a\\frac12", "a\\frac{1}{2}"],
   ["\\frac{1}{x}^2", "{\\frac{1}{x}}^{2}"],
   ["\\sqrt{x}^2", "\\sqrt{x}^{2}"],
@@ -423,6 +438,10 @@ const LATEX_ROUND_TRIPS = [
   ["\\begin{cases}|x|&x<0\\\\0&x\\geq 0\\end{cases}", "\\begin{cases} |x| & x < 0 \\\\ 0 & x \\geq 0 \\end{cases}"],
   ["\\begin{pmatrix}1&\\begin{pmatrix}2&3\\\\4&5\\end{pmatrix}\\\\6&7\\end{pmatrix}+x",
     "\\begin{pmatrix} 1 & \\begin{pmatrix} 2 & 3 \\\\ 4 & 5 \\end{pmatrix} \\\\ 6 & 7 \\end{pmatrix} + x"],
+  ["\\begin{Vmatrix}x\\\\[2pt]y\\end{Vmatrix}^2",
+    "\\left\\| \\begin{matrix} x \\\\ y \\end{matrix} \\right\\|^{2}"],
+  ["\\left\\{\\begin{array}{ll}x&x>0\\\\[6pt]-x&x<0\\end{array}\\right.",
+    "\\left\\{ \\begin{array}{ll} x & x > 0 \\\\ -x & x < 0 \\end{array} \\right."],
   ["\\pm 1", "\\pm 1"],
   ["x \\in A", "x\\in A"],
   ["\\pi r^2", "\\pi r^{2}"],
