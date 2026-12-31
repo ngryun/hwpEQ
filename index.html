@@ -21,6 +21,7 @@
 <script defer src="js/ocr-layout.js"></script>
 <script defer src="js/ocr-roots.js"></script>
 <script defer src="js/ocr-photo.js"></script>
+<script defer src="js/ocr-handwriting.js"></script>
 <script defer src="js/ocr-image.js"></script>
 <script defer src="js/ocr-math.js"></script>
 <script defer src="js/formula-ocr.js"></script>
@@ -112,7 +113,7 @@
       </div>
       <textarea id="input-area" placeholder="LaTeX 수식을 입력하거나 붙여넣으세요." aria-describedby="draft-status image-hint" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
       <div class="input-tools">
-        <button class="btn" id="open-image" title="수식 이미지 선택 (처음 사용할 때 약 53MB 다운로드)">
+        <button class="btn" id="open-image" title="수식 이미지 선택">
           <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-scan"/></svg>이미지 인식
         </button>
         <input id="image-file" type="file" accept="image/png,image/jpeg,image/webp,image/bmp,image/gif,image/heic,image/heif,.heic,.heif" hidden>
@@ -120,7 +121,10 @@
           <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-camera"/></svg>촬영
         </button>
         <input id="camera-file" type="file" accept="image/*" capture="environment" hidden>
-        <span id="image-hint">손글씨 사진도 붙여넣거나 끌어놓으세요</span>
+        <label class="handwriting-option" title="처음 사용할 때 손글씨 전용 모델 약 39MB를 받습니다. 사진은 이 기기에서만 처리합니다.">
+          <input id="precise-ocr" type="checkbox" autocomplete="off">손글씨 정밀 인식 <span>비상업용</span>
+        </label>
+        <span id="image-hint">사진을 붙여넣거나 끌어놓으세요</span>
         <span class="count" id="input-count">0자</span>
       </div>
     </section>
@@ -207,9 +211,11 @@
     <h3>수식 이미지로 입력하기</h3>
     <p>손글씨 사진이나 인쇄된 수식을 붙여넣거나 <strong>이미지 인식</strong>으로 여세요. 휴대폰에서는 <strong>촬영</strong>을 눌러 종이와 카메라를 평행하게 두고 찍으세요. HEIC 사진이 열리지 않으면 JPG로 저장해 주세요.</p>
     <p>여러 줄이 찍혔다면 <strong>영역 선택</strong>을 눌러 수식 하나만 감싸세요. 지수, 분모, 행렬의 양쪽 괄호까지 포함하세요. 작은 수식은 <strong>선택 확대</strong>로 키워 범위를 조절할 수 있습니다.</p>
+    <p>필기한 수식은 <strong>손글씨 정밀 인식</strong>을 켜고 붙여넣으세요. 이 브라우저에 선택을 기억합니다. 인쇄된 수식은 이 옵션을 끄면 기본 인식으로 읽습니다.</p>
+    <p>정밀 인식에는 Wei Zhuo의 <a href="https://huggingface.co/wei2hu0/screen2tex-student" target="_blank" rel="noopener noreferrer">screen2tex student</a> 원본 모델을 사용합니다. 이 모델은 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/deed.ko" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a>에 따라 비상업적 용도로만 사용할 수 있습니다.</p>
     <p>손글씨를 잘못 읽으면 <strong>손글씨 보정</strong>으로 다시 시도하세요. <strong>다른 결과 보기</strong>가 나타나면 원본과 비교해 더 정확한 수식을 고르세요.</p>
     <p>인식이 불확실하면 이미지 크기를 바꾸거나 근호 위의 작은 숫자를 따로 읽습니다. 표시된 행·열 수와 부호, 지수를 원본과 비교하세요. LaTeX 입력란에서 고치면 HWP 결과도 함께 바뀝니다.</p>
-    <p>처음에는 인터넷으로 인식 도구를 약 53MB 받습니다. 이미지는 기기 안에서 처리하며 서버에 보내지 않습니다. 인식한 수식은 직접 입력한 수식처럼 이 브라우저에 저장됩니다.</p>
+    <p>처음에는 인터넷으로 인식 도구를 받습니다. 기본 인식은 약 53MB이며, 정밀 인식은 공통 실행 도구 외에 약 39MB의 모델이 필요합니다. 사진은 기기 안에서 처리하며 서버에 보내지 않습니다. 인식한 수식은 직접 입력한 수식처럼 이 브라우저에 저장됩니다.</p>
     <h3>이전 수식으로 돌아가기</h3>
     <p>위쪽의 방향 버튼은 각 방향의 마지막 수식을 불러옵니다. 가운데 화살표를 누르면 변환 결과를 반대 방향에서 편집할 수 있습니다.</p>
     <p>이미지 인식, 예제 선택, 지우기, 방향 교환 직후에는 지우기 옆의 <strong>↶</strong> 버튼으로 이전 수식을 복원할 수 있습니다.</p>

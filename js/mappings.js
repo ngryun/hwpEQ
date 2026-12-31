@@ -301,7 +301,7 @@ const HWP_TIGHT_FUNCTIONS = new Set([
 ]);
 
 const HWP_SPACED_LITERAL_TOKENS = new Set([
-  "cdot","cdots","...","vdots","ddots"
+  "cdot","cdots","...","vdots","ddots","div","because","therefore","angle"
 ]);
 
 const STYLE_TO_LATEX = {

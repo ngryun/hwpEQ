@@ -480,3 +480,30 @@ test("an undecodable photo keeps the draft and offers no actions on the previous
   }
   elements["close-image"].click();
 });
+
+test("precise OCR is opt-in, persists, re-reads the current photo and respects edits", async () => {
+  const storage = createStorage();
+  const modes = [];
+  const page = loadPage(storage, async key => key, {
+    prepareFormulaImage(image, { precise }) {
+      modes.push(precise);
+      return { pixels: "b", pen: precise ? "a" : null };
+    }
+  });
+  const precise = page.elements["precise-ocr"];
+  assert.equal(precise.checked, false);
+  await pasteImage(page);
+  assert.equal(page.input.value, "b");
+  precise.checked = true;
+  await precise.change();
+  assert.equal(page.input.value, "a");
+  assert.match(page.elements["image-label"].textContent, /정밀/);
+  assert.equal(loadPage(storage).elements["precise-ocr"].checked, true);
+  page.type("my correction");
+  precise.checked = false;
+  await precise.change();
+  assert.equal(page.input.value, "my correction");
+  assert.deepEqual(modes, [false, true]);
+  assert.equal(loadPage(storage).elements["precise-ocr"].checked, false);
+  page.elements["close-image"].click();
+});

@@ -2,11 +2,21 @@
 // Only pinned, public model/runtime files are fetched. Pixels stay in the worker.
 function formulaWorker() {
   const model = 'https://huggingface.co/allahurodrigues/pix2text-mfr-int8-kv/resolve/5898078734e94d1a83047245e43fe9c8d66ae202/';
+  // Wei Zhuo, screen2tex student, original weights (CC BY-NC-SA 4.0).
+  // Only requested when the user enables non-commercial handwriting OCR.
+  const pen = 'https://huggingface.co/wei2hu0/screen2tex-student/resolve/a67221ef872a242878ed2cfd0151025b655ee0d8/';
   const runtime = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/';
-  const files = [
+  const runtimeFiles = [
     [runtime + 'ort.wasm.min.mjs', 'bvcm81W3kRKffd8/YueHeha5t3er6HAEuKswbmuc8mU='],
     [runtime + 'ort-wasm-simd-threaded.mjs', 'MN2FHZwAYilAUA9x3dL/iCDFy2UnCBYIAXW5WHBThag='],
-    [runtime + 'ort-wasm-simd-threaded.wasm', 'ca7wSVnFwbbeRhtlOOIFjjBmEANKharSdC0Mf9RTP+Q='],
+    [runtime + 'ort-wasm-simd-threaded.wasm', 'ca7wSVnFwbbeRhtlOOIFjjBmEANKharSdC0Mf9RTP+Q=']
+  ];
+  const penFiles = [
+    [pen + 'vocab.json', 'c9x9oWaV8vTZWe9ct+aElGr2GvbzxlYT4ZEUR3XXfL4='],
+    [pen + 'encoder.int8.onnx', 'BuDuh/r4VM5IHMoXE1PkjdT5JS6tEOi9pK9MbaV63Bo='],
+    [pen + 'decoder.int8.onnx', 'Eznp9Onn0dT/Pi8HlmTThNsjMyac1ZepudNVAZoTvXU=']
+  ];
+  const files = [
     [model + 'tokenizer.json', 'Piq3Vyd9ImOb7CjJ15cuNS09HboiMFH6Z0AC3Fq2TfM='],
     [model + 'encoder_model_quantized.onnx', 'ehoLIVL0svwKuGyh3kciRyTkGYuiN/PXVlAXVCcYTRI='],
     [model + 'decoder_model_quantized.onnx', '4TuFpHcB2KRXVKkhCe6g4GTRZ4CPNLZOPuSljWctEG0='],
@@ -33,7 +43,7 @@ function formulaWorker() {
     });
   }
 
-  async function loadFiles() {
+  async function loadFiles(files) {
     const db = crypto.subtle && await openCache().catch(() => null);
     let loaded = 0;
     async function resource([url, hash]) {
@@ -56,9 +66,12 @@ function formulaWorker() {
     finally { db?.close(); }
   }
 
-  let sessions;
-  async function load() {
-    const [module, glue, wasm, tokenizer, enc, dec, step] = await loadFiles();
+  let sessions, penSessions, engine;
+  async function load(handwritten) {
+    const resources = handwritten ? penFiles : files;
+    const bytes = await loadFiles(engine ? resources : [...runtimeFiles, ...resources]);
+    const [module, glue, wasm] = engine ? [] : bytes.splice(0, runtimeFiles.length);
+    const [tokenizer, enc, dec, step] = bytes;
     // WebKit denies imports from blob:null URLs when index.html is opened as a file.
     function localURL(bytes, type = 'text/javascript') {
       if (location.origin !== 'null') return URL.createObjectURL(new Blob([bytes], { type }));
@@ -70,23 +83,28 @@ function formulaWorker() {
       }
       return 'data:' + type + ';base64,' + encoded;
     }
-    const entry = localURL(module);
-    const loader = localURL(glue);
-    const binary = localURL(wasm, 'application/wasm');
+    const entry = !engine && localURL(module);
+    const loader = !engine && localURL(glue);
+    const binary = !engine && localURL(wasm, 'application/wasm');
     try {
-      const ort = await import(entry);
-      ort.env.wasm.numThreads = 1;
-      ort.env.wasm.wasmPaths = { mjs: loader, wasm: binary };
+      if (!engine) {
+        engine = await import(entry);
+        engine.env.wasm.numThreads = 1;
+        engine.env.wasm.wasmPaths = { mjs: loader, wasm: binary };
+      }
+      const ort = engine;
       const create = bytes => ort.InferenceSession.create(new Uint8Array(bytes), { executionProviders: ['wasm'] });
       const encoder = await create(enc);
       const decoder = await create(dec);
+      const dictionary = JSON.parse(new TextDecoder().decode(tokenizer));
+      if (handwritten) return { ort, encoder, decoder, tokens: dictionary.tokens };
       const next = await create(step);
-      const vocab = JSON.parse(new TextDecoder().decode(tokenizer)).model.vocab;
+      const vocab = dictionary.model.vocab;
       const tokens = [];
       for (const [piece, id] of Object.entries(vocab)) tokens[id] = piece;
       return { ort, encoder, decoder, next, tokens };
     } finally {
-      for (const url of [entry, loader, binary]) if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+      for (const url of [entry, loader, binary]) if (url && url.startsWith('blob:')) URL.revokeObjectURL(url);
     }
   }
 
@@ -102,6 +120,56 @@ function formulaWorker() {
     return new TextDecoder().decode(bytes).trim();
   }
 
+  function decodePen(pieces) {
+    const bytes = [];
+    const encoder = new TextEncoder();
+    let command = false;
+    for (const token of pieces) {
+      if (command && /^[a-zA-Z]/.test(token)) bytes.push(32);
+      if (token === '<sp>') bytes.push(32);
+      else if (/^<0x[\dA-Fa-f]{2}>$/.test(token)) bytes.push(parseInt(token.slice(3, 5), 16));
+      else bytes.push(...encoder.encode(token));
+      command = /^\\[a-zA-Z]+$/.test(token);
+    }
+    return new TextDecoder().decode(Uint8Array.from(bytes)).trim();
+  }
+
+  function greedy(logits) {
+    let id = 0, sum = 0;
+    for (let i = 1; i < logits.length; i++) if (logits[i] > logits[id]) id = i;
+    for (const value of logits) sum += Math.exp(value - logits[id]);
+    return { id, stepLoss: Math.log(sum) };
+  }
+
+  async function recognizePen({ gray, width, height }, { ort, encoder, decoder, tokens }) {
+    const img = new ort.Tensor('float32', gray, [1, 1, height, width]);
+    const inputs = { ...await encoder.run({ img }) };
+    // The four decoder layers consume cached self-attention keys and
+    // values, starting with an empty sequence. Cross-attention is constant.
+    for (let i = 0; i < 4; i++) {
+      for (const key of ['k', 'v']) {
+        inputs['past_' + key + i] = new ort.Tensor('float32', new Float32Array(0), [1, 6, 0, 64]);
+      }
+    }
+    const pieces = [];
+    let loss = 0, worst = 0, previous = 1;
+    for (let i = 0; i < 512; i++) {
+      inputs.ids = new ort.Tensor('int64', BigInt64Array.of(BigInt(previous)), [1, 1]);
+      const output = await decoder.run(inputs);
+      const { id, stepLoss } = greedy(output.logits.data);
+      loss += stepLoss;
+      worst = Math.max(worst, stepLoss);
+      if (id === 2) return { latex: decodePen(pieces), loss, worst, tokenCount: i + 1 };
+      if (id < 4 || !tokens[id]) return { latex: '' };
+      pieces.push(tokens[id]);
+      previous = id;
+      for (const [name, tensor] of Object.entries(output)) {
+        if (name.startsWith('present_')) inputs['past_' + name.slice(8)] = tensor;
+      }
+    }
+    return { latex: '' };
+  }
+
   async function recognize(pixels, { ort, encoder, decoder, next, tokens }) {
     const image = new ort.Tensor('float32', pixels, [1, 3, 384, 384]);
     const encoded = await encoder.run({ pixel_values: image });
@@ -113,14 +181,9 @@ function formulaWorker() {
     // On the first step both encoder and decoder keys are returned. Subsequent
     // steps update only decoder keys, so keep the encoder tensors in state.
     for (let i = 0; i < 512; i++) {
-      const logits = result.logits.data;
-      let id = 0;
-      for (let j = 1; j < logits.length; j++) if (logits[j] > logits[id]) id = j;
       // Negative log probability of the selected token. Keep the worst step
       // separately so one ambiguous sign isn't hidden in a long expression.
-      let sum = 0;
-      for (const value of logits) sum += Math.exp(value - logits[id]);
-      const stepLoss = Math.log(sum);
+      const { id, stepLoss } = greedy(result.logits.data);
       loss += stepLoss;
       worst = Math.max(worst, stepLoss);
       if (id === 2) return { latex: decode(pieces), loss, worst, tokenCount: i + 1 };
@@ -137,12 +200,18 @@ function formulaWorker() {
 
   self.onmessage = async ({ data }) => {
     try {
+      if (data.gray) {
+        penSessions ??= await load(true);
+        postMessage({ status: '필기 모양과 수식 구조를 확인하고 있습니다…' });
+        postMessage(await recognizePen(data, penSessions));
+        return;
+      }
       sessions ??= await load();
       postMessage({ status: '이미지에서 수식을 읽고 있습니다…' });
       postMessage(await recognize(data, sessions));
     } catch (error) {
       console.error('Formula OCR', error);
-      postMessage({ error: sessions ? '수식을 읽지 못했습니다. 수식 한 개만 잘라 다시 시도하세요.'
+      postMessage({ error: (data.gray ? penSessions : sessions) ? '수식을 읽지 못했습니다. 수식 한 개만 잘라 다시 시도하세요.'
         : '인식 도구를 불러오지 못했습니다. 인터넷 연결을 확인하고 최신 브라우저에서 다시 시도하세요.' });
     }
   };
@@ -187,7 +256,7 @@ function readFormula(pixels, signal, onStatus) {
     signal.addEventListener('abort', cancel, { once: true });
     worker.onerror = () => finish({ error: '이 브라우저에서는 이미지 인식을 시작할 수 없습니다.' });
     worker.onmessage = ({ data }) => data.status ? onStatus(data.status) : finish(data);
-    worker.postMessage(pixels, [pixels.buffer]);
+    worker.postMessage(pixels, [(pixels.gray || pixels).buffer]);
   });
 }
 

@@ -499,12 +499,13 @@ class LatexParser {
 
     const content = parseTokenSlice(LatexParser, this.tokens.slice(this.pos, end));
     this.pos = end;
-    if (this.peek().type === TokenType.SYMBOL && this.peek().value === close) this.next();
+    const paired = this.peek().type === TokenType.SYMBOL && this.peek().value === close && this.peek().escaped;
+    if (paired) this.next();
 
     return {
       type: "Bracket",
       leftDelim: `\\left\\${open}`,
-      rightDelim: `\\right\\${close}`,
+      rightDelim: paired ? "\\right\\" + close : "\\right.",
       content
     };
   }

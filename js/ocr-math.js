@@ -151,8 +151,63 @@ function preferFormula(first, second) {
 }
 
 async function recognizePreparedFormula(prepared, signal, status, read, katex) {
-  if (prepared.photo) return recognizePhotoFormula(prepared, signal, status, read, katex);
-  return recognizeFormulaFrame(prepared, signal, status, read, katex);
+  if (prepared.pen) {
+    try {
+      const result = await recognizeHandwriting(prepared, signal, status, read, katex);
+      if (result.valid) return result;
+    } catch {
+      signal.throwIfAborted();
+    }
+    status('손글씨 정밀 인식을 완료하지 못해 기본 인식으로 다시 읽고 있습니다…');
+  }
+  const recognize = prepared.photo ? recognizePhotoFormula : recognizeFormulaFrame;
+  const result = await recognize(prepared, signal, status, read, katex);
+  return prepared.pen ? { ...result, fallback: true } : result;
+}
+
+// Keep a natural aspect ratio and the original paper for this model. Its
+// token probabilities are not calibrated against the general OCR model.
+async function recognizeHandwriting(prepared, signal, status, read, katex) {
+  const check = async pixels => {
+    const reading = await read(pixels, signal, status);
+    signal.throwIfAborted();
+    return { ...evaluateFormula(reading, prepared.layout, katex), precise: true, photo: true };
+  };
+  const first = await check(prepared.pen);
+  if (!prepared.cleanedPen || (first.valid && !first.mismatch && first.worst < .3 && !prepared.forcePhoto)) {
+    return first;
+  }
+  status('원본과 보정본에서 헷갈리는 글자를 대조하고 있습니다…');
+  let second;
+  try {
+    const pixels = prepared.cleanedPen();
+    if (!pixels) return first;
+    second = await check(pixels);
+  } catch {
+    signal.throwIfAborted();
+    return first;
+  }
+  if (!second.valid || first.latex === second.latex) return first;
+  if (!first.valid) return second;
+  if (prepared.forcePhoto) {
+    // On small crops both inputs are contrast variants of the same ink.
+    return second.worst < first.worst ? { ...second, alternative: first } : { ...first, alternative: second };
+  }
+
+  // A stray mark at the edge of a photographed line can look like a
+  // period in one reading and a colon in another. Keep the complete
+  // equation when only the trailing punctuation is in dispute.
+  const body = first.latex.replace(/[.:,]$/, '');
+  if (body.includes('=') && body === second.latex.replace(/[.:,]$/, '') && !/[.:,\\]$/.test(body)) {
+    const shared = evaluateFormula({ latex: body }, prepared.layout, katex);
+    if (shared.valid) return { ...shared, photo: true, precise: true,
+      alternative: first.latex === body ? second : first };
+  }
+  // Avoid replacing the original with an uncertain reading of strokes
+  // that may have merged or disappeared under illumination correction.
+  const preferClean = first.mismatch !== second.mismatch ? first.mismatch :
+    second.worst < Math.min(first.worst, Math.LN2) && photoScore(second) < photoScore(first);
+  return preferClean ? { ...second, alternative: first } : { ...first, alternative: second };
 }
 
 async function recognizeFormulaFrame(prepared, signal, status, read, katex) {

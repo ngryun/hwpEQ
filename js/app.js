@@ -25,9 +25,11 @@ const cropDialog = byId('crop-dialog');
 const cropPreview = byId('crop-preview');
 const retryPhotoBtn = byId('retry-photo');
 const otherFormulaBtn = byId('other-formula');
+const preciseOCR = byId('precise-ocr');
 let imageJob;
 let imageUrl;
 let imageInput, activeCrop, imageChoice, otherChoice;
+let editedSinceImage = false;
 
 const examples = [
   { name: '근의 공식', latex: 'x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}', hwp: 'x = {-b +- sqrt{b^2 - 4ac}} over {2a}' },
@@ -50,6 +52,7 @@ const drafts = {
   hwp2latex: readSaved('hwp2latex'),
 };
 const undoStacks = { latex2hwp: [], hwp2latex: [] };
+preciseOCR.checked = readSaved('precise') === 'on';
 
 function showStorageWarning() {
   draftStatus.textContent = '자동 저장을 사용할 수 없습니다. 새로고침 전에 수식을 복사해 주세요.';
@@ -255,6 +258,7 @@ function closeImage() {
   cropPreview.hidden = true;
   cropPreview.width = 0;
   imageInput = activeCrop = imageChoice = otherChoice = null;
+  editedSinceImage = false;
   cropBtn.hidden = retryPhotoBtn.hidden = otherFormulaBtn.hidden = true;
   if (imageUrl) {
     URL.revokeObjectURL(imageUrl);
@@ -270,11 +274,15 @@ function showImageChoice(choice, alternative) {
   otherChoice = alternative;
   otherFormulaBtn.hidden = !alternative;
   replaceDraft(choice.latex, 'latex2hwp', { keepImage: true });
-  imageLabel.textContent = choice.photo ? '손글씨 사진 인식 완료' : '수식 인식 완료';
+  imageLabel.textContent = choice.precise ? '손글씨 정밀 인식 완료' :
+    choice.fallback ? '기본 인식 완료 (정밀 인식 실패)' :
+    choice.photo ? '손글씨 사진 인식 완료' : '수식 인식 완료';
   if (choice.rows) {
     imageStatus.textContent = choice.rows + '행 ' + choice.cols + '열로 인식했습니다. 원본과 각 항을 비교해 주세요.';
   } else if (choice.mismatch || /\\(?:begin|atop)\b/.test(choice.latex)) {
     imageStatus.textContent = '원본과 행·열 구분, 괄호, 정렬을 비교해 주세요.';
+  } else if (choice.photo && !preciseOCR.checked) {
+    imageStatus.textContent = '손글씨라면 ‘손글씨 정밀 인식’을 켜세요. 같은 사진을 다시 읽습니다.';
   } else if (alternative) {
     imageStatus.textContent = '두 결과가 다릅니다. ‘다른 결과 보기’로 숫자와 부호를 비교하고 LaTeX 입력란에서 고칠 수 있습니다.';
   } else if (choice.photo) {
@@ -331,8 +339,9 @@ async function recognizeImage(file, { crop = null, forcePhoto = false } = {}) {
     activeCrop = crop;
     // Let the user isolate one line even while the first model is loading.
     cropBtn.hidden = false;
-    const prepared = prepareFormulaImage(imageSource, { crop, forcePhoto });
-    imageStatus.textContent = '수식 인식 도구 준비 중… 처음에는 약 53MB를 받습니다.';
+    const prepared = prepareFormulaImage(imageSource, { crop, forcePhoto, precise: preciseOCR.checked });
+    imageStatus.textContent = prepared.pen ? '손글씨 정밀 인식 준비 중… 처음에는 실행 도구와 모델을 받습니다.' :
+      '수식 인식 도구 준비 중… 처음에는 약 53MB를 받습니다.';
     const best = await recognizePreparedFormula(prepared, job.signal, status => {
       if (!job.signal.aborted) imageStatus.textContent = status;
     }, readFormula, window.katex);
@@ -358,6 +367,13 @@ async function recognizeImage(file, { crop = null, forcePhoto = false } = {}) {
 }
 
 byId('open-image').addEventListener('click', () => imageFile.click());
+preciseOCR.addEventListener('change', () => {
+  saveValue('precise', preciseOCR.checked ? 'on' : '');
+  // Re-read the active image, but never overwrite a manual correction.
+  if (imageInput && !editedSinceImage) {
+    return recognizeImage(imageInput, { crop: activeCrop });
+  }
+});
 byId('open-camera').addEventListener('click', () => cameraFile.click());
 closeImageBtn.addEventListener('click', closeImage);
 for (const picker of [imageFile, cameraFile]) {
@@ -421,6 +437,7 @@ modeBtns.forEach(b => b.addEventListener('click', () => {
 }));
 inputArea.addEventListener('input', () => {
   // Native edits start a new undo history. Don't let the restore button erase them.
+  if (imageInput) editedSinceImage = true;
   otherChoice = null;
   otherFormulaBtn.hidden = true;
   undoStacks[mode].length = 0;

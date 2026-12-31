@@ -249,6 +249,20 @@ button > svg, .save-info svg, .panel-label svg {
   flex-wrap: wrap;
 }
 .input-tools .count { padding: 0; margin-left: auto; }
+.handwriting-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  cursor: pointer;
+  color: #664359;
+  font-size: 13px;
+  font-weight: 600;
+}
+.handwriting-option input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.handwriting-option span { color: var(--muted); font-size: 11px; font-weight: 400; }
+.handwriting-option:has(:checked), .instructions a { color: var(--accent); }
+#image-hint { flex-basis: 100%; order: 1; }
 #output-count { text-align: right; padding-bottom: 21px; }
 #open-image, #open-camera {
   min-height: 32px;
@@ -260,7 +274,8 @@ button > svg, .save-info svg, .panel-label svg {
 #open-camera { display: none; }
 @media (any-pointer: coarse) {
   #open-camera { display: inline-flex; }
-  .input-tools #image-hint { order: 1; flex-basis: 100%; }
+  .handwriting-option { order: 1; flex-basis: 100%; }
+  .input-tools #image-hint { display: none; }
 }
 #open-image:hover, #open-camera:hover { background: #ffe7ee; }
 .image-result {

@@ -65,7 +65,7 @@ function formulaPixels(data, dark) {
   return pixels;
 }
 
-function prepareFormulaImage(image, { crop, forcePhoto = false } = {}) {
+function prepareFormulaImage(image, { crop, forcePhoto = false, precise = false } = {}) {
   const w = image?.naturalWidth, h = image?.naturalHeight;
   if (!Number.isInteger(w) || !Number.isInteger(h) || w < 2 || h < 2) {
     throw new Error("이미지를 읽지 못했습니다. 다른 이미지를 선택해 주세요.");
@@ -88,16 +88,20 @@ function prepareFormulaImage(image, { crop, forcePhoto = false } = {}) {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
   const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  const photo = prepareFormulaPhoto(frame, forcePhoto);
+  const pen = precise && handwritingPixels(canvas, frame, forcePhoto);
+  const tryContrast = pen && forcePhoto && frame.height < 32;
+  const photo = prepareFormulaPhoto(frame, forcePhoto && !pen);
+  const cleanedPen = tryContrast ? () => boostSmallHandwriting(frame, 1.75) :
+    pen && photo && !forcePhoto ? () => handwritingPixels(photo.canvas, photo.frame) : null;
   const original = () => {
     if (improveFormulaContrast(frame.data)) ctx.putImageData(frame, 0, 0);
     return prepareFormulaFrame(canvas, frame);
   };
   if (photo) {
     const prepared = prepareFormulaFrame(photo.canvas, photo.frame);
-    return { ...prepared, photo: true, forcePhoto, angle: photo.angle, original };
+    return { ...prepared, photo: true, forcePhoto, angle: photo.angle, original, pen, cleanedPen };
   }
-  return original();
+  return { ...original(), pen, forcePhoto, cleanedPen };
 }
 
 function prepareFormulaFrame(canvas, frame) {

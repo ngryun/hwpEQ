@@ -323,6 +323,14 @@ function tokenizeLatex(input) {
         const lower = lookupOwn(LATEX_KEYWORD_ALIASES, cmd) || cmd.toLowerCase();
         if (LATEX_IGNORED_COMMANDS.has(cmd)) {
           continue;
+        } else if (cmd === "square" || cmd === "Box") {
+          // Printed and handwritten worksheets use an empty answer box.
+          tokens.push({ type: TokenType.IDENT, value: "□", controlWord: true });
+        } else if (cmd === "textcircled" && /^\{\s*(?:[0-9]|1[0-9]|20)\s*\}/.test(input.slice(i))) {
+          const end = input.indexOf("}", i);
+          const n = Number(input.slice(i + 1, end));
+          tokens.push({ type: TokenType.IDENT, value: n ? String.fromCodePoint(0x245f + n) : "⓪", controlWord: true });
+          i = end + 1;
         } else if (lookupOwn(LATEX_EXTENSIBLE_ARROWS, cmd)) {
           tokens.push({ type: TokenType.KEYWORD, value: cmd });
         } else if (cmd.length > 0 && lower === "text" && input[i] === "{") {
