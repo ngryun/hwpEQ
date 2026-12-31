@@ -5,8 +5,8 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "../js/ocr-image.js"), "utf8");
-const { formulaBounds, formulaPixels, prepareFormulaImage } = vm.runInNewContext(
-  source + "\n({ formulaBounds, formulaPixels, prepareFormulaImage })"
+const { formulaBounds, formulaPixels, prepareFormulaImage, improveFormulaContrast } = vm.runInNewContext(
+  source + "\n({ formulaBounds, formulaPixels, prepareFormulaImage, improveFormulaContrast })"
 );
 
 function raster(lines, paper, ink) {
@@ -27,6 +27,24 @@ test("blank images, small variations and isolated noise do not replace a draft",
   const lines = [".....", "..#..", "....."];
   for (const [paper, ink] of [[255, 255], [0, 0], [248, 235], [255, 0]]) {
     assert.throws(() => formulaBounds(...raster(lines, paper, ink)), /수식이 보이지/);
+  }
+});
+
+test("faint strokes participate in the crop on both light and dark backgrounds", () => {
+  const lines = ["........", ".######.", "..#..#..", "........"];
+  for (const [paper, ink] of [[246, 218], [20, 48]]) {
+    const input = raster(lines, paper, ink);
+    assert.throws(() => formulaBounds(...input), /수식이 보이지/);
+    assert.equal(improveFormulaContrast(input[0]), true);
+    assert.deepEqual({ ...formulaBounds(...input) }, {
+      left: 1, top: 1, width: 6, height: 2, dark: paper < ink
+    });
+  }
+  for (const [paper, ink] of [[255, 255], [254, 243], [255, 0]]) {
+    const [pixels] = raster(lines, paper, ink);
+    const original = pixels.slice();
+    assert.equal(improveFormulaContrast(pixels), false);
+    assert.deepEqual(pixels, original);
   }
 });
 

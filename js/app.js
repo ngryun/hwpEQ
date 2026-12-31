@@ -273,23 +273,26 @@ async function recognizeImage(file) {
     await imageSource.decode();
     if (job.signal.aborted) return;
     imageSource.hidden = false;
-    const pixels = prepareFormulaImage(imageSource);
+    const prepared = prepareFormulaImage(imageSource);
     imageStatus.textContent = '수식 인식 도구 준비 중… 처음에는 약 53MB를 받습니다.';
-    const text = await readFormula(pixels, job.signal, status => {
+    const best = await recognizePreparedFormula(prepared, job.signal, status => {
       if (!job.signal.aborted) imageStatus.textContent = status;
-    });
+    }, readFormula, window.katex);
     if (job.signal.aborted) return;
-    const latex = cleanFormula(text);
-    if (!latex || !convertLatexToHwp(latex)) {
+    if (!best.valid) {
       throw new Error('수식을 읽지 못했습니다. 수식 한 개만 선명하게 잘라 다시 시도하세요.');
     }
     // Keep the original visible while the user corrects the editable LaTeX.
     imageJob = null;
-    replaceDraft(latex, 'latex2hwp', { keepImage: true });
+    replaceDraft(best.latex, 'latex2hwp', { keepImage: true });
     imageLabel.textContent = '수식 인식 완료';
-    imageStatus.textContent = /\\(?:begin|atop)\b/.test(latex)
-      ? '원본과 열 구분, 괄호, 정렬을 비교하고 LaTeX에서 고쳐 주세요.'
-      : '원본과 다른 부분은 LaTeX 입력란에서 고쳐 주세요.';
+    if (best.rows) {
+      imageStatus.textContent = best.rows + '행 ' + best.cols + '열로 인식했습니다. 원본과 각 항을 비교해 주세요.';
+    } else if (best.mismatch || /\\(?:begin|atop)\b/.test(best.latex)) {
+      imageStatus.textContent = '원본과 행·열 구분, 괄호, 정렬을 비교해 주세요.';
+    } else {
+      imageStatus.textContent = '원본과 다른 부분은 LaTeX 입력란에서 고쳐 주세요.';
+    }
   } catch (error) {
     if (job.signal.aborted) return;
     imageJob = null;

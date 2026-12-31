@@ -61,6 +61,21 @@ function formatHwpLeftRight(leftDelim, content, rightDelim) {
   return `LEFT ${normalizeHwpDelimiter(leftDelim || ".")} ${content} RIGHT ${normalizeHwpDelimiter(rightDelim || ".")}`;
 }
 
+// An augmented matrix has an internal rule which isn't an l/c/r column.
+// Keep the two blocks and draw a scalable right bar on the first one.
+function augmentedMatrixToHwp(node) {
+  const parts = /^([lcr]+)\|([lcr]+)$/.exec(node.alignSpec);
+  if (!parts || !node.rows.length || node.rows.some(row => row.length !== parts[1].length + parts[2].length)) {
+    return null;
+  }
+  function block(start, align) {
+    const rows = node.rows.map(row => row.slice(start, start + align.length));
+    if (/[lr]/.test(align)) return formatHwpMatrixColumnMode("matrix", rows, align);
+    return "matrix{" + hwpRowsToString(rows) + "}";
+  }
+  return formatHwpLeftRight(".", block(0, parts[1]), "|") + " ~ " + block(parts[1].length, parts[2]);
+}
+
 function envNameToHwp(node) {
   if (node.envName === "vmatrix") return { envName: "dmatrix", columnAlignSpec: node.columnAlignSpec };
   if (["align", "aligned", "split"].includes(node.envName)) return { envName: "eqalign" };
@@ -303,6 +318,10 @@ function toHwpEqn(node) {
     case "LongDivision":
       return `longdiv{${toHwpEqn(node.divisor)}}{${toHwpEqn(node.quotient)}}{${hwpRowsToString(node.rows)}}`;
     case "BeginEnv": {
+      if (node.envName === "array") {
+        const augmented = augmentedMatrixToHwp(node);
+        if (augmented) return augmented;
+      }
       const mapped = envNameToHwp(node);
       if (mapped.columnAlignSpec && isHwpMatrixEnvName(mapped.envName)) {
         return formatHwpMatrixColumnMode(mapped.envName, node.rows, mapped.columnAlignSpec);
@@ -310,7 +329,7 @@ function toHwpEqn(node) {
       return `${mapped.envName}{${hwpRowsToString(node.rows)}}`;
     }
     case "Bracket": {
-      if (node.content.type === "BeginEnv" && node.content.envName === "array") {
+      if (node.content.type === "BeginEnv" && node.content.envName === "array" && !node.content.alignSpec?.includes("|")) {
         const matrixAlign = sanitizeArrayAlignSpec(node.content.alignSpec);
         if (matrixAlign && matrixAlign.length > 1) {
           const envName = bracketDelimitersToHwpMatrixEnv(node.leftDelim, node.rightDelim);

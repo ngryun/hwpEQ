@@ -109,29 +109,37 @@ function formulaWorker() {
     let result = await decoder.run({ input_ids: token(2), encoder_hidden_states: encoded.last_hidden_state });
     const state = {};
     const pieces = [];
+    let loss = 0, worst = 0;
     // On the first step both encoder and decoder keys are returned. Subsequent
     // steps update only decoder keys, so keep the encoder tensors in state.
     for (let i = 0; i < 512; i++) {
       const logits = result.logits.data;
       let id = 0;
       for (let j = 1; j < logits.length; j++) if (logits[j] > logits[id]) id = j;
-      if (id === 2) return decode(pieces);
+      // Negative log probability of the selected token. Keep the worst step
+      // separately so one ambiguous sign isn't hidden in a long expression.
+      let sum = 0;
+      for (const value of logits) sum += Math.exp(value - logits[id]);
+      const stepLoss = Math.log(sum);
+      loss += stepLoss;
+      worst = Math.max(worst, stepLoss);
+      if (id === 2) return { latex: decode(pieces), loss, worst };
       if (id >= 5 && tokens[id]) pieces.push(tokens[id]);
-      else if (id !== 1 || i !== 0) return '';
+      else if (id !== 1 || i !== 0) return { latex: '' };
       for (const [name, tensor] of Object.entries(result)) {
         if (name.startsWith('present.')) state['past_key_values.' + name.slice(8)] = tensor;
       }
       state.input_ids = token(id);
       result = await next.run(state);
     }
-    return ''; // Never present a truncated formula as a complete result.
+    return { latex: '' }; // Never present a truncated formula as a complete result.
   }
 
   self.onmessage = async ({ data }) => {
     try {
       sessions ??= await load();
       postMessage({ status: '이미지에서 수식을 읽고 있습니다…' });
-      postMessage({ latex: await recognize(data, sessions) });
+      postMessage(await recognize(data, sessions));
     } catch (error) {
       console.error('Formula OCR', error);
       postMessage({ error: sessions ? '수식을 읽지 못했습니다. 수식 한 개만 잘라 다시 시도하세요.'
@@ -164,7 +172,7 @@ function readFormula(pixels, signal, onStatus) {
     const worker = formulaEngine;
     const timeout = setTimeout(() => finish({ error: '인식 시간이 초과되었습니다. 다시 시도하세요.' }), 120000);
     const cancel = () => finish({ error: '인식을 취소했습니다.' });
-    function finish({ error, latex }) {
+    function finish({ error, latex, loss, worst }) {
       clearTimeout(timeout);
       signal.removeEventListener('abort', cancel);
       worker.onmessage = worker.onerror = null;
@@ -173,7 +181,7 @@ function readFormula(pixels, signal, onStatus) {
         reject(new Error(error));
       } else {
         idleTimer = setTimeout(stopFormulaEngine, 60000);
-        resolve(latex);
+        resolve({ latex, loss, worst });
       }
     }
     signal.addEventListener('abort', cancel, { once: true });
@@ -187,12 +195,12 @@ function readFormula(pixels, signal, onStatus) {
 // Keep a separator after commands before letters, and preserve explicit text.
 function cleanFormula(text) {
   const normalized = normalizeLatexInput(text).replace(/\\(?:small|med|big)skip\b/g, ' ').replace(
-    /\\(?:operatorname\*?|mathrm)\s*\{([a-zA-Z ]+)\}/g,
+    /\\(?:operatorname(?:\s*\*)?|mathrm)\s*\{([a-zA-Z ]+)\}/g,
     (source, letters) => {
       const name = letters.replace(/ /g, '');
       return LATEX_NATIVE_FUNCTIONS.has(name) ? '\\' + name + ' ' : source;
     }
-  );
+  ).replace(/(\\(?:text|textrm|textbf|textit|mbox))\s*\{\s*([^{}]*?)\s*\}/g, '$1{$2}');
   const parts = normalized.match(/\\(?:text|textrm|textbf|textit|mbox)\s*\{[^{}]*\}|\\[a-zA-Z]+|\\.|\S/g) || [];
   const latex = parts.map((part, i) => {
     const previous = parts[i - 1];
@@ -205,7 +213,14 @@ function cleanFormula(text) {
   // Hancom doesn't interpret a general \underset as a limit. Pix2Text can
   // also use plain TeX's infix \atop for two rows, where HWP needs groups.
   return latex
-    .replace(/\\underset(\{(?:[^{}]|\{[^{}]*\})*\})\{(\\(?:lim|liminf|limsup|min|max|inf|sup))\}/g, '$2_$1')
+    .replace(/\\root(?:\{(\d+)\}|(\d+))(?:\\!)?\\of(?=\{)/g, '\\sqrt[$1$2]')
+    .replace(/\\\\(\[-?[\d.]+,-?[\d.]+\])/g, '\\\\{$1}')
+    .replace(/(\\(?:left|right))(?:\|\||\\parallel\b)/g, '$1\\|')
+    .replace(/(\\(?:left|right))\\(lbrack|rbrack|lparen|rparen)\b/g,
+      (_, side, name) => side + ({ lbrack: '[', rbrack: ']', lparen: '(', rparen: ')' })[name])
+    .replace(/(\\(?:begin|end))\{(smallmatrix|gathered)\}/g, '$1{matrix}')
+    .replace(/\\underset(\{(?:[^{}]|\{[^{}]*\})*\})\{(\\(?:lim|liminf|limsup|min|max|inf|sup|sum|prod|int))\}/g, '$2_$1')
+    .replace(/\\overset(\{(?:[^{}]|\{[^{}]*\})*\})\{(\\(?:sum|prod|int)_(?:\{(?:[^{}]|\{[^{}]*\})*\}))\}/g, '$2^$1')
     .replace(/(\\left(?:\\[{}|]|[[(|]))([^{}]+?)\\atop\b\s*([^{}]+?)(?=\\right)/g,
       (source, left, top, bottom) => {
         if (/\\(?:left|right|atop)\b/.test(top + bottom)) return source;

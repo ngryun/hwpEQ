@@ -36,7 +36,11 @@ function loadPage(localStorage, readFormula) {
   const window = element();
   script.runInNewContext({
     ...converter, localStorage, document, window, AbortController, URL,
-    readFormula, prepareFormulaImage: image => image.src
+    async readFormula(...args) {
+      const result = await readFormula(...args);
+      return typeof result === 'string' ? { latex: result } : result;
+    },
+    prepareFormulaImage: image => ({ pixels: image.src, roots: () => [], retry: () => image.src })
   });
   const input = elements["input-area"];
   return {
@@ -267,4 +271,41 @@ test("a newer image beats a late result from a previous image", async () => {
   assert.equal(page.input.value, "y");
   assert.equal(page.output.value, "y");
   assert.match(page.elements["image-status"].textContent, /원본/);
+});
+
+test("retry uncertain OCR once and keep the better valid candidate", async () => {
+  for (const [second, expected] of [
+    [{ latex: "x^{3}", loss: 0.12 }, "x^{3}"],
+    [{ latex: "x^{3}", loss: 1.8 }, "x^{2}"],
+    [{ latex: "", loss: 0 }, "x^{2}"],
+    [new Error("failed"), "x^{2}"]
+  ]) {
+    let calls = 0;
+    const page = loadPage(createStorage(), async () => {
+      if (++calls === 1) return { latex: "x^{2}", worst: 0.65, loss: 0.82 };
+      if (second instanceof Error) throw second;
+      return second;
+    });
+    page.type("draft");
+    await pasteImage(page);
+    assert.equal(calls, 2);
+    assert.equal(page.input.value, expected);
+    page.elements["undo-input"].click();
+    assert.equal(page.input.value, "draft");
+  }
+});
+
+test("cancel a retry when the user starts editing without losing their input", async () => {
+  let calls = 0, finish;
+  const page = loadPage(createStorage(), async () => {
+    if (++calls === 1) return { latex: "x^2", loss: 2 };
+    return new Promise(resolve => { finish = resolve; });
+  });
+  const pending = pasteImage(page);
+  await new Promise(resolve => setImmediate(resolve));
+  page.type("new input");
+  finish("stale");
+  await pending;
+  assert.equal(page.input.value, "new input");
+  assert.equal(page.elements["image-result"].hidden, true);
 });

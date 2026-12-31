@@ -1,0 +1,195 @@
+// Split only at top level. Separators inside a fraction, a text block or an
+// escaped brace must not move any content into the next cell.
+function splitFormulaLevel(text, separator) {
+  const fields = [];
+  let depth = 0, from = 0;
+  for (const match of text.matchAll(/\\[a-zA-Z]+|\\.|[{}&~]/g)) {
+    const token = match[0];
+    if (token === '{') depth++;
+    if (token === '}') depth--;
+    if (depth < 0) return null;
+    if (depth === 0 && separator.test(token)) {
+      fields.push(text.slice(from, match.index).trim());
+      from = match.index + token.length;
+    }
+  }
+  if (depth !== 0) return null;
+  fields.push(text.slice(from).trim());
+  return fields;
+}
+
+// Remove a single redundant group around an entire cell, never two adjacent
+// groups. Keep [0,1] protected so KaTeX won't read it as a row height.
+function unwrapFormulaCell(cell) {
+  if (!cell.startsWith('{') || !cell.endsWith('}')) return cell;
+  const inner = cell.slice(1, -1).trim();
+  return inner && !inner.startsWith('[') && splitFormulaLevel(inner, /^&$/)?.length === 1 ? inner : cell;
+}
+
+function formulaTable(latex, layout) {
+  const outer = /^\\left(?:\\[{}|]|\\[a-zA-Z]+|[[(|.])\s*(.+)\\right(?:\\[{}|]|\\[a-zA-Z]+|[\])|.])$/.exec(latex);
+  const inner = outer ? outer[1] : latex;
+  const env = /^\\begin\{(array|[pbBvV]?matrix|cases)\}(.+)\\end\{\1\}$/.exec(inner);
+  let body, spec = '', rows;
+  if (env) {
+    body = env[2];
+    // Only an isolated table has a reliable correspondence to the image.
+    if (/\\(?:begin|end)\{|\\\\\[[^\]]*(?:pt|em|ex|mm|cm)\]/.test(body)) return null;
+    if (env[1] === 'array') {
+      const columns = /^\{([lcr]+(?:\|[lcr]+)?)\}/.exec(body);
+      if (!columns) return null;
+      spec = columns[1];
+      if (spec.includes('|')) {
+        if (layout?.separator !== spec.indexOf('|')) return null;
+        spec = spec.replace('|', '');
+      }
+      body = body.slice(columns[0].length);
+    }
+    rows = splitFormulaLevel(body, /^\\\\$/);
+    if (rows?.at(-1) === '') rows.pop();
+  } else if (outer && layout?.rows === 2 && layout.cols > 1 && !/\\(?:left|right|begin|end)\b/.test(inner)) {
+    rows = splitFormulaLevel(inner, /^\\atop$/);
+  }
+  if (!rows || rows.length < 2) return null;
+  const cells = rows.map(row => splitFormulaLevel(row, /^&$/));
+  if (cells.some(row => !row || row.some(cell => !cell))) return null;
+  return { cells, spec };
+}
+
+function repairFormulaTable(latex, layout) {
+  const table = formulaTable(latex, layout);
+  const unchanged = { latex, mismatch: !!layout };
+  if (!table) return unchanged;
+  let { cells, spec } = table;
+  if (!layout || cells.length !== layout.rows) {
+    // Pix2Text sometimes declares a one-column pile before emitting two
+    // columns of data. Only adjust simple specs with unambiguous row widths.
+    const width = cells[0].length;
+    if (!layout && spec && width > 1 && spec.length !== width && cells.every(row => row.length === width)) {
+      const align = spec.slice(0, width).padEnd(width, 'c');
+      unchanged.latex = latex.replace('\\begin{array}{' + spec + '}', '\\begin{array}{' + align + '}');
+    }
+    return unchanged;
+  }
+
+  cells = cells.map(row => row.map(unwrapFormulaCell));
+  const cases = layout.left === '\\{' && layout.right === '.';
+  let cols = layout.cols;
+  if (cells.some(row => row.length < cols) || (cases && cols === 1)) {
+    // Only use explicit spacing as a missing separator if *all* rows agree.
+    // A narrow value/condition gap may be invisible in a low-res projection.
+    const expanded = cells.map(row => row.length >= Math.max(2, cols) ? row :
+      row.flatMap(cell => splitFormulaLevel(cell, /^(?:\\(?:[,;:]|quad|qquad)|~)$/) || [cell]));
+    const conditions = cases && cols === 1 && expanded.every(row => row.length === 2 &&
+      !/[=<>]/.test(row[0]) && /[=<>]|\\(?:leq?|geq?|neq?|in)(?![A-Za-z])/.test(row[1]));
+    if (conditions) cols = 2;
+    if (expanded.every(row => row.length === cols && row.every(Boolean))) cells = expanded;
+  }
+  if (cells.some(row => row.length !== cols)) return unchanged;
+
+  const body = cells.map(row => row.join(' & ')).join('\\\\');
+  const wrap = (name, content) => '\\begin{' + name + '}' + content + '\\end{' + name + '}';
+  const names = { '(': 'pmatrix', '[': 'bmatrix', '|': 'vmatrix', '\\|': 'Vmatrix', '\\{': 'Bmatrix' };
+  if (cases && cols <= 2) {
+    latex = wrap('cases', body);
+  } else {
+    // Treat centering as inconclusive if the OCR already supplied an
+    // alignment inside visible fences. Narrow glyphs give no edge evidence.
+    const fenced = latex.startsWith('\\left');
+    const align = [...layout.align].map((edge, i) =>
+      edge === 'c' && fenced && spec.length === cols ? spec[i] : edge).join('');
+    const name = !cases && names[layout.left];
+    if (layout.separator) {
+      const at = layout.separator;
+      const columns = align.slice(0, at) + '|' + align.slice(at);
+      latex = '\\left' + layout.left + wrap('array', '{' + columns + '}' + body) + '\\right' + layout.right;
+    } else if (name && !/[lr]/.test(align)) {
+      latex = wrap(name, body);
+    } else {
+      const content = /[lr]/.test(align) ? wrap('array', '{' + align + '}' + body) : wrap('matrix', body);
+      latex = '\\left' + layout.left + content + '\\right' + layout.right;
+    }
+  }
+  return { latex, rows: cells.length, cols, mismatch: false };
+}
+
+// A valid LaTeX preview cannot tell whether a column was omitted. Prefer
+// results supported by the source geometry, then use the decoder's loss.
+function evaluateFormula(result, layout, katex, indices = []) {
+  const normalized = cleanFormula(result.latex);
+  const table = repairFormulaTable(restoreRootIndices(normalized, indices), layout);
+  let valid = false;
+  try {
+    if (table.latex && convertLatexToHwp(table.latex)) {
+      katex?.renderToString(table.latex, { throwOnError: true, displayMode: true, strict: 'ignore' });
+      valid = true;
+    }
+  } catch { /* A second pass may produce a well-formed expression. */ }
+  const { loss = 0, worst = 0 } = result;
+  return { ...table, valid, loss, retry: !valid || table.mismatch || worst > .5 || loss > 1 };
+}
+
+// The decoder sometimes emits a mixture of plain TeX and LaTeX, e.g.
+// "\root3\sqrt{x} + \of{y}". Don't invent an index from these fragments.
+const OCR_RADICAL = /(?:\\root(?:\{\d+\}|\d+))?\\sqrt(?:\[[^\]]+\])?(?=\{)|\\of(?=\{)/g;
+function restoreRootIndices(latex, indices) {
+  if (!indices.length || latex.match(OCR_RADICAL)?.length !== indices.length) return latex;
+  let index = 0;
+  return latex.replace(OCR_RADICAL, token => {
+    const digit = indices[index++];
+    return digit && !token.includes('[') ? '\\sqrt[' + digit + ']' : token;
+  });
+}
+
+function preferFormula(first, second) {
+  if (!second.valid) return first;
+  if (!first.valid) return second;
+  if (first.mismatch !== second.mismatch) return first.mismatch ? second : first;
+  return second.loss < first.loss ? second : first;
+}
+
+async function recognizePreparedFormula(prepared, signal, status, read, katex) {
+  const result = await read(prepared.pixels, signal, status);
+  signal.throwIfAborted();
+  const initial = cleanFormula(result.latex);
+  const indices = [];
+  if (/\\(?:sqrt|of)\{/.test(initial)) {
+    const roots = prepared.roots();
+    const tokens = initial.match(OCR_RADICAL) || [];
+    // Bound extra work for dense expressions. Skip already explicit indices.
+    if (roots.length === tokens.length) {
+      let remaining = 3;
+      for (const [i, area] of roots.entries()) {
+        if (!area || tokens[i].includes('[') || !remaining) continue;
+        status('근호 위의 작은 숫자를 확인하고 있습니다…');
+        try {
+          for (const wide of [false, true]) {
+            if (!remaining) break;
+            remaining--;
+            const index = await read(prepared.indexPixels(area, wide), signal, () => {});
+            signal.throwIfAborted();
+            if (/^[2-9]$/.test(index.latex) && index.loss < .5) {
+              indices[i] = index.latex;
+              break;
+            }
+          }
+        } catch {
+          signal.throwIfAborted();
+          break;
+        }
+      }
+      indices.length = roots.length;
+    }
+  }
+  const first = evaluateFormula(result, prepared.layout, katex, indices);
+  if (!first.retry) return first;
+  status('크기를 바꿔 수식을 다시 확인하고 있습니다…');
+  try {
+    const second = await read(prepared.retry(first.latex), signal, () => {});
+    signal.throwIfAborted();
+    return preferFormula(first, evaluateFormula(second, prepared.layout, katex, indices));
+  } catch (error) {
+    if (signal.aborted || !first.valid) throw error;
+    return first;
+  }
+}

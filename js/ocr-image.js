@@ -1,3 +1,22 @@
+// Stretch faint strokes before trimming, so a thin radical, fraction bar
+// or subscript can participate in the bounds as well as the model input.
+function improveFormulaContrast(data) {
+  const gray = i => (77 * data[i] + 150 * data[i + 1] + 29 * data[i + 2]) >> 8;
+  const histogram = new Uint32Array(256);
+  for (let i = 0; i < data.length; i += 4) histogram[gray(i)]++;
+  // Ignore a few isolated outliers without clipping small formulae on large pages.
+  const trim = Math.min(8, Math.floor(data.length / 4000));
+  let lo = 0, hi = 255, count = 0;
+  while (lo < 255 && (count += histogram[lo]) <= trim) lo++;
+  count = 0;
+  while (hi > 0 && (count += histogram[hi]) <= trim) hi--;
+  if (hi - lo < 24 || hi - lo >= 220) return false;
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = data[i + 1] = data[i + 2] = (gray(i) - lo) * 255 / (hi - lo);
+  }
+  return true;
+}
+
 // Find the ink before resizing. A median around the perimeter tolerates
 // letters touching the edge and small variations in screenshot backgrounds.
 function formulaBounds(data, width, height) {
@@ -65,20 +84,34 @@ function prepareFormulaImage(image) {
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-  const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-  const box = formulaBounds(data, canvas.width, canvas.height);
+  const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  if (improveFormulaContrast(frame.data)) ctx.putImageData(frame, 0, 0);
+  const box = formulaBounds(frame.data, canvas.width, canvas.height);
+  const layout = detectMatrixLayout(frame.data, canvas.width, canvas.height, box);
 
   // Stretch both axes independently as in training, with a narrow white
   // margin. For dark mode the whole frame, including the margin, is inverted.
-  const size = 384, pad = 8;
+  const size = 384;
   const output = document.createElement("canvas");
   output.width = output.height = size;
   const target = output.getContext("2d");
   if (!target) throw new Error("이 브라우저에서 이미지를 처리할 수 없습니다.");
-  target.fillStyle = box.dark ? "#000" : "#fff";
-  target.fillRect(0, 0, size, size);
-  target.imageSmoothingQuality = "high";
-  target.drawImage(canvas, box.left, box.top, box.width, box.height,
-    pad, pad, size - 2 * pad, size - 2 * pad);
-  return formulaPixels(target.getImageData(0, 0, size, size).data, box.dark);
+  function render(padX, padY = padX, area = box) {
+    target.fillStyle = box.dark ? "#000" : "#fff";
+    target.fillRect(0, 0, size, size);
+    target.imageSmoothingQuality = "high";
+    target.drawImage(canvas, area.left, area.top, area.width, area.height,
+      padX, padY, size - 2 * padX, size - 2 * padY);
+    return formulaPixels(target.getImageData(0, 0, size, size).data, box.dark);
+  }
+  // For roots over stacked fractions, the square stretch can hide a tiny
+  // index against the radical. Keep more of the horizontal separation.
+  return {
+    pixels: render(8), layout,
+    retry: latex => /\\sqrt\{/.test(latex) && /\\[dt]?frac\b/.test(latex) && !layout
+      ? render(8, 80) : render(24),
+    roots: () => findFormulaRoots(frame.data, canvas.width, canvas.height, box),
+    // Keep individual digits taller than they are wide on the first pass.
+    indexPixels: (area, wide) => render(wide ? 20 : 68, 8, area)
+  };
 }
