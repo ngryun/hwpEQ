@@ -19,12 +19,15 @@ function matrixProjection(data, width, height, box, threshold) {
   if (w < 10 || h < 18 || x0 < 0 || y0 < 0 || x0 + w > width || y0 + h > height) return null;
 
   // Use the central part of each stroke, excluding its antialiased fringe.
+  function grayAt(x, y) {
+    const i = ((y0 + y) * width + x0 + x) * 4;
+    return (77 * data[i] + 150 * data[i + 1] + 29 * data[i + 2]) >> 8;
+  }
   const ink = new Uint8Array(w * h);
   let low = 255, high = 0;
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      const i = ((y0 + y) * width + x0 + x) * 4;
-      const value = (77 * data[i] + 150 * data[i + 1] + 29 * data[i + 2]) >> 8;
+      const value = grayAt(x, y);
       low = Math.min(low, value);
       high = Math.max(high, value);
       ink[y * w + x] = value;
@@ -166,22 +169,47 @@ function matrixProjection(data, width, height, box, threshold) {
     }
   }
 
+  // A slanted glyph can end between pixel columns. Recover the fractional
+  // edge from the darkest part of the boundary pixel and its outer neighbor.
+  function coverage(x, [y1, y2]) {
+    if (x < 0 || x >= w) return 0;
+    let peak = 0;
+    for (let y = y1; y < y2; y++) {
+      const gray = grayAt(x, y);
+      peak = Math.max(peak, dark ? gray - low : high - gray);
+    }
+    return peak / (high - low);
+  }
+
   const spread = values => Math.max(...values) - Math.min(...values);
-  const align = colBands.map(([x1, x2]) => {
-    const cells = rowInk.map(row => row.subarray(x1, x2));
-    const starts = spread(cells.map(c => c.indexOf(1)));
-    const ends = spread(cells.map(c => c.lastIndexOf(1)));
-    // With narrow glyphs the widths may differ by only a few pixels. Use
-    // that evidence only if one edge stays fixed to within one pixel.
+  const uncertainColumns = [];
+  const align = colBands.map(([x1, x2], column) => {
+    const edges = rowInk.map((row, i) => {
+      const cell = row.subarray(x1, x2);
+      const l = x1 + cell.indexOf(1), r = x1 + cell.lastIndexOf(1);
+      const band = rowBands[i];
+      return [l + 1 - coverage(l, band) - coverage(l - 1, band),
+        r + coverage(r, band) + coverage(r + 1, band)];
+    });
+    // A stable center is evidence for centering, even when the OCR guesses
+    // a different alignment for cells of almost identical width.
+    const centers = spread(edges.map(([l, r]) => (l + r) / 2));
+    if (centers <= Math.max(1, .025 * pitch)) return 'c';
+    const starts = spread(edges.map(([l]) => l));
+    const ends = spread(edges.map(([, r]) => r));
     const drift = Math.min(starts, ends);
-    const minDifference = drift <= 1 ? Math.max(3, .07 * pitch) : .18 * pitch;
-    if (drift > .09 * pitch || Math.abs(starts - ends) < minDifference) return 'c';
+    const minDifference = drift <= 1.5 ? Math.max(2, .05 * pitch) : .18 * pitch;
+    if (drift > .09 * pitch || Math.abs(starts - ends) < minDifference) {
+      uncertainColumns.push(column);
+      return 'c';
+    }
     return starts < ends ? 'l' : 'r';
   }).join('');
 
   const offset = (ranges, origin) => ranges.map(([a, b]) => [a + origin, b + origin]);
   const layout = { rows, cols: colBands.length, align, left, right,
     rowBands: offset(rowBands, y0), colBands: offset(colBands, x0) };
+  if (uncertainColumns.length) layout.uncertainColumns = uncertainColumns;
   if (rule) {
     layout.separator = colBands.findIndex(([x], i) => i > 0 && colBands[i - 1][1] <= rule[0] && x >= rule[1]);
     if (layout.separator < 1) return null;

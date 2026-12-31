@@ -102,6 +102,36 @@ test("narrow cells with one stable edge keep the column alignment", () => {
   assert.equal(read().align, "lr");
 });
 
+test("partially covered pixels distinguish right-aligned italics from centered ones", () => {
+  // Both columns have the same glyph widths. The wider glyph extends 1.4 px
+  // farther right in column two, which rounds to two pixels in a binary mask.
+  for (const dark of [false, true]) {
+    const { rect, brackets, read } = raster(dark);
+    brackets();
+    const shade = coverage => dark ? coverage : 255 - coverage;
+    for (const [x, shift] of [[18, 2], [63, 4]]) {
+      rect(x, 5, 15, 20);
+      rect(x + 15, 5, 1, 20, shade(42));
+      rect(x - shift, 35, 20, 20);
+      rect(x - shift + 20, 35, 1, 20, shade(144));
+    }
+    const layout = read();
+    assert.equal(layout.align, "cr");
+    assert.equal(layout.uncertainColumns, undefined);
+  }
+});
+
+test("a one-sided brace can have a column touching the crop's right edge", () => {
+  const { rect, read } = raster();
+  for (let y = 0; y < 60; y++) {
+    const x = y < 3 || y >= 57 ? 4 : Math.abs(y - 29) < 3 ? 0 : 2;
+    rect(x, y, 2, 1);
+  }
+  rect(76, 5, 20, 18);
+  rect(84, 35, 12, 18);
+  assert.equal(read().align, "r");
+});
+
 test("faint bracket caps aligned with the outer digits do not swallow the first and last columns", () => {
   const { rect, brackets, read } = raster();
   brackets();

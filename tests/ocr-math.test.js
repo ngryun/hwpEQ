@@ -42,6 +42,27 @@ test("source bars restore a determinant decoded as an unfenced array", () => {
     "dmatrix{x & y & 1 # 2 & -3 & 1 # -1 & 4 & 1}");
 });
 
+test("a centered determinant overrides a left-aligned guess even with explicit bars", () => {
+  const latex = tex`\left|\begin{array}{lll}1&x&x^2\\1&y&y^2\\1&z&z^2\end{array}\right|`;
+  check(latex, { rows: 3, cols: 3, align: "ccc", left: "|", right: "|" },
+    tex`\begin{vmatrix}1 & x & x^2\\1 & y & y^2\\1 & z & z^2\end{vmatrix}`,
+    "dmatrix{1 & x & x^{2} # 1 & y & y^{2} # 1 & z & z^{2}}");
+});
+
+test("an angle matrix keeps left and right column alignment in both output formats", () => {
+  check(tex`\left\langle\begin{matrix}{a}&{b}\\{c}&{d}\\\end{matrix}\right\rangle`,
+    { ...square, align: "lr", left: "\\langle", right: "\\rangle" },
+    tex`\left\langle\begin{array}{lr}a & b\\c & d\end{array}\right\rangle`,
+    "LEFT < matrix{lcol{a # c} rcol{~ b # ~ d}} RIGHT >");
+});
+
+test("only an inconclusive column falls back to the model's alignment", () => {
+  check(tex`\left[\begin{array}{rr}1&23\\4&567\end{array}\right]`,
+    { ...square, uncertainColumns: [1] },
+    tex`\left[\begin{array}{cr}1 & 23\\4 & 567\end{array}\right]`,
+    "bmatrix{col{1 # 4} rcol{~ 23 # ~ 567}}");
+});
+
 test("right-aligned numeric columns retain their signs and double bars", () => {
   check(tex`\left\| \begin{array} { c c c } { 3 } & { 4 5 6 } & { - 1 2 } \\ { 1 2 3 } & { 7 } & { 0 } \\ { - 8 } & { 9 2 } & { 1 0 3 } \\ \end{array} \right\|`,
     { rows: 3, cols: 3, align: "rrr", left: "\\|", right: "\\|" },

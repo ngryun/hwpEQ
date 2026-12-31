@@ -93,11 +93,13 @@ function repairFormulaTable(latex, layout) {
   if (cases && cols <= 2) {
     latex = wrap('cases', body);
   } else {
-    // Treat centering as inconclusive if the OCR already supplied an
-    // alignment inside visible fences. Narrow glyphs give no edge evidence.
-    const fenced = latex.startsWith('\\left');
-    const align = [...layout.align].map((edge, i) =>
-      edge === 'c' && fenced && spec.length === cols ? spec[i] : edge).join('');
+    // Use the model's column specification only where neither the center
+    // nor an edge could be established from the source pixels.
+    const edges = [...layout.align];
+    if (latex.startsWith('\\left') && spec.length === cols) {
+      for (const i of layout.uncertainColumns || []) edges[i] = spec[i];
+    }
+    const align = edges.join('');
     const name = !cases && names[layout.left];
     if (layout.separator) {
       const at = layout.separator;
