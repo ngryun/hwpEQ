@@ -13,6 +13,14 @@ const copyOutputBtn = byId('copy-output');
 const clearInputBtn = byId('clear-input');
 const copyStatus = byId('copy-status');
 const draftStatus = byId('draft-status');
+const imageFile = byId('image-file');
+const imageResult = byId('image-result');
+const imageSource = byId('image-source');
+const imageStatus = byId('image-status');
+const imageLabel = byId('image-label');
+const closeImageBtn = byId('close-image');
+let imageJob;
+let imageUrl;
 
 const examples = [
   { name: '근의 공식', latex: 'x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}', hwp: 'x = {-b +- sqrt{b^2 - 4ac}} over {2a}' },
@@ -69,7 +77,8 @@ function handleInput() {
 
 // Programmatic textarea replacements do not participate in browser undo.
 // Keep a short, in-memory history of replacements, separate from native typing.
-function replaceDraft(value, target = mode) {
+function replaceDraft(value, target = mode, { keepImage = false } = {}) {
+  if (!keepImage) closeImage();
   if (drafts[target] !== value) {
     const stack = undoStacks[target];
     stack.push(drafts[target]);
@@ -122,6 +131,8 @@ function renderExamples() {
 }
 
 function convert() {
+  // Typing, a swap or a draft restore must always win over a pending result.
+  if (imageJob) closeImage();
   const input = inputArea.value.trim();
   const fromHwp = mode === 'hwp2latex';
   copyStatus.textContent = '';
@@ -230,6 +241,91 @@ async function exportImage(copy) {
   }
 }
 
+function closeImage() {
+  imageJob?.abort();
+  imageJob = null;
+  if (imageUrl) {
+    URL.revokeObjectURL(imageUrl);
+    imageUrl = null;
+    imageSource.removeAttribute('src');
+  }
+  imageResult.hidden = true;
+  imageStatus.textContent = '';
+}
+
+async function recognizeImage(file) {
+  closeImage();
+  const job = new AbortController();
+  imageJob = job;
+  imageResult.hidden = false;
+  imageSource.hidden = true;
+  closeImageBtn.setAttribute('aria-label', '이미지 인식 취소');
+  imageLabel.textContent = '수식 인식 중';
+  imageStatus.textContent = '이미지를 확인하고 있습니다…';
+  imageResult.scrollIntoView({ block: 'nearest' });
+  try {
+    if (!/^image\/(png|jpeg|webp|gif|bmp)$/i.test(file.type)) {
+      throw new Error('PNG, JPG, WebP, GIF 또는 BMP 이미지를 사용해 주세요.');
+    }
+    if (file.size > 20 * 1024 * 1024) throw new Error('이미지가 20MB를 넘습니다. 수식 부분만 잘라 주세요.');
+    imageUrl = URL.createObjectURL(file);
+    imageSource.src = imageUrl;
+    await imageSource.decode();
+    if (job.signal.aborted) return;
+    imageSource.hidden = false;
+    const pixels = prepareFormulaImage(imageSource);
+    imageStatus.textContent = '수식 인식 도구 준비 중… 처음에는 약 53MB를 받습니다.';
+    const text = await readFormula(pixels, job.signal, status => {
+      if (!job.signal.aborted) imageStatus.textContent = status;
+    });
+    if (job.signal.aborted) return;
+    const latex = cleanFormula(text);
+    if (!latex || !convertLatexToHwp(latex)) {
+      throw new Error('수식을 읽지 못했습니다. 수식 한 개만 선명하게 잘라 다시 시도하세요.');
+    }
+    // Keep the original visible while the user corrects the editable LaTeX.
+    imageJob = null;
+    replaceDraft(latex, 'latex2hwp', { keepImage: true });
+    imageLabel.textContent = '수식 인식 완료';
+    imageStatus.textContent = /\\(?:begin|atop)\b/.test(latex)
+      ? '원본과 열 구분, 괄호, 정렬을 비교하고 LaTeX에서 고쳐 주세요.'
+      : '원본과 다른 부분은 LaTeX 입력란에서 고쳐 주세요.';
+  } catch (error) {
+    if (job.signal.aborted) return;
+    imageJob = null;
+    imageLabel.textContent = '이미지 인식 실패';
+    imageStatus.textContent = error.name === 'Error' ? error.message : '이미지를 읽지 못했습니다. 다른 이미지를 선택해 주세요.';
+  } finally {
+    if (!job.signal.aborted) closeImageBtn.setAttribute('aria-label', '원본 닫기');
+  }
+}
+
+byId('open-image').addEventListener('click', () => imageFile.click());
+closeImageBtn.addEventListener('click', closeImage);
+imageFile.addEventListener('change', () => {
+  const file = imageFile.files[0];
+  imageFile.value = '';
+  if (file) return recognizeImage(file);
+});
+window.addEventListener('paste', event => {
+  if (event.defaultPrevented || byId('help').open) return;
+  const clipboard = event.clipboardData;
+  const image = Array.from(clipboard?.files || []).find(file => file.type.startsWith('image/'))
+    || Array.from(clipboard?.items || []).find(item => item.kind === 'file' && item.type.startsWith('image/'))?.getAsFile();
+  if (!image) return;
+  event.preventDefault();
+  return recognizeImage(image);
+});
+window.addEventListener('dragover', event => {
+  if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
+});
+window.addEventListener('drop', event => {
+  const files = event.dataTransfer?.files;
+  if (!files?.length) return;
+  event.preventDefault();
+  if (!byId('help').open) return recognizeImage(files[0]);
+});
+
 copyInputBtn.addEventListener('click', () => handleCopy(inputArea));
 copyOutputBtn.addEventListener('click', () => handleCopy(outputArea));
 copyImageBtn.addEventListener('click', () => exportImage(true));
@@ -237,6 +333,7 @@ downloadBtn.addEventListener('click', () => exportImage(false));
 clearInputBtn.addEventListener('click', () => replaceDraft(''));
 undoBtn.addEventListener('click', () => {
   if (!undoStacks[mode].length) return;
+  closeImage();
   inputArea.value = undoStacks[mode].pop();
   handleInput();
   inputArea.focus();
@@ -248,7 +345,10 @@ byId('zoom-in').addEventListener('click', () => setZoom(zoom + 10));
 byId('zoom-out').addEventListener('click', () => setZoom(zoom - 10));
 byId('zoom-reset').addEventListener('click', () => setZoom(100));
 byId('show-help').addEventListener('click', () => byId('help').showModal());
-modeBtns.forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+modeBtns.forEach(b => b.addEventListener('click', () => {
+  closeImage();
+  setMode(b.dataset.mode);
+}));
 inputArea.addEventListener('input', () => {
   // Native edits start a new undo history. Don't let the restore button erase them.
   undoStacks[mode].length = 0;
@@ -257,6 +357,7 @@ inputArea.addEventListener('input', () => {
 
 // Pick up changes to the other direction without disturbing an active editor.
 window.addEventListener('storage', event => {
+  if (imageJob && (event.key === null || event.key === storagePrefix + 'latex2hwp')) closeImage();
   const other = mode === 'latex2hwp' ? 'hwp2latex' : 'latex2hwp';
   if (event.key === storagePrefix + other || event.key === null) {
     drafts[other] = event.newValue ?? '';

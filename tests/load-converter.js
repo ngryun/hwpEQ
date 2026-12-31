@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const SCRIPTS = ["tokenizer", "mappings", "parser-utils", "hwp-parser", "latex-parser", "converter"];
+const SCRIPTS = ["tokenizer", "mappings", "parser-utils", "hwp-parser", "latex-parser", "converter", "formula-ocr"];
 
 const context = vm.createContext({});
 for (const name of SCRIPTS) {
@@ -12,4 +12,4 @@ for (const name of SCRIPTS) {
   vm.runInContext(fs.readFileSync(filename, "utf8"), context, { filename });
 }
 
-module.exports = vm.runInContext("({ convertHwpToLatex, convertLatexToHwp, normalizeLatexInput })", context);
+module.exports = vm.runInContext("({ convertHwpToLatex, convertLatexToHwp, normalizeLatexInput, cleanFormula })", context);

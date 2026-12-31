@@ -17,7 +17,7 @@ function createStorage() {
 }
 
 // A fresh page has new DOM nodes and script state. Only storage survives reloads.
-function loadPage(localStorage) {
+function loadPage(localStorage, readFormula) {
   const elements = {};
   const element = () => ({
     value: "", children: [], classList: { add() {}, remove() {}, toggle() {} },
@@ -25,7 +25,7 @@ function loadPage(localStorage) {
     addEventListener(event, handler) { this[event] = handler; },
     appendChild(child) { this.children.push(child); },
     replaceChildren() { this.children = []; },
-    setAttribute() {}, focus() {}, select() {}
+    setAttribute() {}, removeAttribute() {}, focus() {}, select() {}, scrollIntoView() {}, async decode() {}
   });
   const modes = ["latex2hwp", "hwp2latex"].map(mode => ({ ...element(), dataset: { mode } }));
   const document = {
@@ -34,7 +34,10 @@ function loadPage(localStorage) {
     createElement: element
   };
   const window = element();
-  script.runInNewContext({ ...converter, localStorage, document, window });
+  script.runInNewContext({
+    ...converter, localStorage, document, window, AbortController, URL,
+    readFormula, prepareFormulaImage: image => image.src
+  });
   const input = elements["input-area"];
   return {
     input, output: elements["output-area"], elements, window,
@@ -187,4 +190,81 @@ test("blocked or full storage leaves conversion and in-memory drafts usable", ()
     assert.equal(page.output.value, "{1} over {2}");
     assert.match(page.elements["draft-status"].textContent, /저장.*없습니다/);
   }
+});
+
+const png = new Blob(["sample"], { type: "image/png" });
+function pasteImage(page) {
+  let prevented = false;
+  const pending = page.window.paste({
+    clipboardData: { files: [png] }, preventDefault() { prevented = true; }
+  });
+  assert.ok(prevented);
+  return pending;
+}
+
+test("an image pasted in HWP mode opens editable LaTeX and preserves both drafts", async () => {
+  const storage = createStorage();
+  const page = loadPage(storage, async () => "\\frac { y ^ { 2 } } { z }");
+  page.type("previous");
+  page.hwp();
+  page.type("a over b");
+  await pasteImage(page);
+  assert.equal(page.input.value, "\\frac{y^{2}}{z}");
+  assert.equal(page.output.value, "{y^{2}} over {z}");
+  assert.equal(page.elements["image-result"].hidden, false);
+  assert.equal(loadPage(storage).input.value, page.input.value);
+  page.elements["undo-input"].click();
+  assert.equal(page.elements["image-result"].hidden, true);
+  assert.equal(page.input.value, "previous");
+  page.hwp();
+  assert.equal(page.input.value, "a over b");
+});
+
+test("plain text keeps native paste, and failed recognition leaves the draft untouched", async () => {
+  const page = loadPage(createStorage(), async () => "");
+  page.type("x^2");
+  page.window.paste({ clipboardData: { files: [] }, preventDefault() { assert.fail(); } });
+  await pasteImage(page);
+  assert.equal(page.input.value, "x^2");
+  assert.equal(page.output.value, "x^{2}");
+  assert.match(page.elements["image-status"].textContent, /읽지 못/);
+});
+
+test("discard a late image result after editing, cancelling, or switching modes", async () => {
+  for (const action of [
+    page => page.type("x+1"), page => page.elements["close-image"].click(),
+    page => page.hwp(), page => page.window.storage({ key: "hwpeq:latex2hwp", newValue: "y" })
+  ]) {
+    let done, signal;
+    const page = loadPage(createStorage(), (img, job) => new Promise(resolve => {
+      done = resolve;
+      signal = job;
+    }));
+    page.type("x");
+    const pending = pasteImage(page);
+    await new Promise(resolve => setImmediate(resolve));
+    action(page);
+    assert.ok(signal.aborted);
+    const current = page.input.value;
+    done("stale");
+    await pending;
+    assert.equal(page.input.value, current);
+    assert.equal(page.elements["image-result"].hidden, true);
+  }
+});
+
+test("a newer image beats a late result from a previous image", async () => {
+  const requests = [];
+  const page = loadPage(createStorage(), () => new Promise(resolve => requests.push(resolve)));
+  const first = pasteImage(page);
+  await new Promise(resolve => setImmediate(resolve));
+  const second = pasteImage(page);
+  await new Promise(resolve => setImmediate(resolve));
+  requests[1]("y");
+  await second;
+  requests[0]("x");
+  await first;
+  assert.equal(page.input.value, "y");
+  assert.equal(page.output.value, "y");
+  assert.match(page.elements["image-status"].textContent, /원본/);
 });

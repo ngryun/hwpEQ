@@ -1,16 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
   <defs>
-    <linearGradient id="petal" x2=".2" y2="1">
-      <stop stop-color="#ff98b7"/><stop offset="1" stop-color="#ea4273"/>
+    <linearGradient id="petal" x1=".15" y1="0" x2=".62" y2="1">
+      <stop stop-color="#ffb6bb"/>
+      <stop offset=".48" stop-color="#fb7091"/>
+      <stop offset="1" stop-color="#cc1f5c"/>
     </linearGradient>
-    <path id="p" fill="url(#petal)" d="M24 25C18 21 10 9 20 2q1-.7 2 .1l2 2.5 2-2.5q1-.8 2-.1c10 7 2 19-4 23"/>
-    <g id="stamen" fill="white"><path d="M24 24l-1-6h2z"/><circle cx="24" cy="17.6" r="1.4"/></g>
+    <g id="p">
+      <path fill="url(#petal)" d="M24 25C16 19 9 5 20 1.6Q22 1 24 5Q26 1 28 1.6C39 5 32 19 24 25"/>
+      <path fill="#fff5da" opacity=".38" d="M20 3Q13 8 21 17Q16 8 20 3M24 22Q25 12 30 8Q27 14 24 22"/>
+    </g>
+    <g id="stamen">
+      <path fill="none" stroke="#ffefcf" stroke-width=".95" d="M24 24q-3-3-3-7m3 7 1-6"/>
+      <circle fill="#fff2c3" cx="21" cy="16.5" r="1.25"/>
+      <circle fill="white" cx="25" cy="18" r="1.1"/>
+    </g>
   </defs>
   <g transform="rotate(12 24 24)">
     <use href="#p"/><use href="#p" transform="rotate(72 24 24)"/><use href="#p" transform="rotate(144 24 24)"/>
     <use href="#p" transform="rotate(216 24 24)"/><use href="#p" transform="rotate(288 24 24)"/>
-    <circle cx="24" cy="24" r="3.4" fill="white"/>
     <use href="#stamen"/><use href="#stamen" transform="rotate(72 24 24)"/><use href="#stamen" transform="rotate(144 24 24)"/>
     <use href="#stamen" transform="rotate(216 24 24)"/><use href="#stamen" transform="rotate(288 24 24)"/>
+    <circle cx="24" cy="24" r="2.65" fill="#ffe6a4"/>
+    <circle cx="24" cy="24" r="1.45" fill="white"/>
   </g>
 </svg>

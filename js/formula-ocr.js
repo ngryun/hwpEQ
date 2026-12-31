@@ -1,0 +1,214 @@
+// The worker lives in a blob so that opening index.html directly also works.
+// Only pinned, public model/runtime files are fetched. Pixels stay in the worker.
+function formulaWorker() {
+  const model = 'https://huggingface.co/allahurodrigues/pix2text-mfr-int8-kv/resolve/5898078734e94d1a83047245e43fe9c8d66ae202/';
+  const runtime = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/';
+  const files = [
+    [runtime + 'ort.wasm.min.mjs', 'bvcm81W3kRKffd8/YueHeha5t3er6HAEuKswbmuc8mU='],
+    [runtime + 'ort-wasm-simd-threaded.mjs', 'MN2FHZwAYilAUA9x3dL/iCDFy2UnCBYIAXW5WHBThag='],
+    [runtime + 'ort-wasm-simd-threaded.wasm', 'ca7wSVnFwbbeRhtlOOIFjjBmEANKharSdC0Mf9RTP+Q='],
+    [model + 'tokenizer.json', 'Piq3Vyd9ImOb7CjJ15cuNS09HboiMFH6Z0AC3Fq2TfM='],
+    [model + 'encoder_model_quantized.onnx', 'ehoLIVL0svwKuGyh3kciRyTkGYuiN/PXVlAXVCcYTRI='],
+    [model + 'decoder_model_quantized.onnx', '4TuFpHcB2KRXVKkhCe6g4GTRZ4CPNLZOPuSljWctEG0='],
+    [model + 'decoder_with_past_model_quantized.onnx', 'jIcqzBHQ2Nu3oH8dpJlCRWxc3Vwv2pD96itWx6Na+OE=']
+  ];
+  // Keep only verified, public assets in IndexedDB. Some WebKit contexts
+  // discard Cache Storage on reload, which would repeat a 53 MB download.
+  function openCache() {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open('hwpeq-ocr', 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('assets');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = request.onblocked = () => resolve(null);
+    });
+  }
+
+  function cachedAsset(db, url, bytes) {
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('assets', bytes ? 'readwrite' : 'readonly');
+      const store = tx.objectStore('assets');
+      const request = bytes ? store.put(bytes, url) : store.get(url);
+      tx.oncomplete = () => resolve(request.result);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+
+  async function loadFiles() {
+    const db = crypto.subtle && await openCache().catch(() => null);
+    let loaded = 0;
+    async function resource([url, hash]) {
+      const cached = db && await cachedAsset(db, url).catch(() => null);
+      if (cached instanceof ArrayBuffer) {
+        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', cached));
+        if (btoa(String.fromCharCode(...digest)) === hash) return cached;
+      }
+      const response = await fetch(url, {
+        credentials: 'omit', referrerPolicy: 'no-referrer', integrity: 'sha256-' + hash
+      });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const bytes = await response.arrayBuffer();
+      loaded += bytes.byteLength;
+      postMessage({ status: '수식 인식 도구를 받는 중 (' + Math.ceil(loaded / 1e6) + ' MB)' });
+      if (db) await cachedAsset(db, url, bytes).catch(() => {});
+      return bytes;
+    }
+    try { return await Promise.all(files.map(resource)); }
+    finally { db?.close(); }
+  }
+
+  let sessions;
+  async function load() {
+    const [module, glue, wasm, tokenizer, enc, dec, step] = await loadFiles();
+    // WebKit denies imports from blob:null URLs when index.html is opened as a file.
+    function localURL(bytes, type = 'text/javascript') {
+      if (location.origin !== 'null') return URL.createObjectURL(new Blob([bytes], { type }));
+      const data = new Uint8Array(bytes);
+      let encoded = '';
+      // Chunk on a multiple of 3 to keep base64 padding on the last chunk only.
+      for (let i = 0; i < data.length; i += 24576) {
+        encoded += btoa(String.fromCharCode(...data.subarray(i, i + 24576)));
+      }
+      return 'data:' + type + ';base64,' + encoded;
+    }
+    const entry = localURL(module);
+    const loader = localURL(glue);
+    const binary = localURL(wasm, 'application/wasm');
+    try {
+      const ort = await import(entry);
+      ort.env.wasm.numThreads = 1;
+      ort.env.wasm.wasmPaths = { mjs: loader, wasm: binary };
+      const create = bytes => ort.InferenceSession.create(new Uint8Array(bytes), { executionProviders: ['wasm'] });
+      const encoder = await create(enc);
+      const decoder = await create(dec);
+      const next = await create(step);
+      const vocab = JSON.parse(new TextDecoder().decode(tokenizer)).model.vocab;
+      const tokens = [];
+      for (const [piece, id] of Object.entries(vocab)) tokens[id] = piece;
+      return { ort, encoder, decoder, next, tokens };
+    } finally {
+      for (const url of [entry, loader, binary]) if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+    }
+  }
+
+  // Map the byte-level BPE alphabet back to UTF-8, including spaces and non-ASCII symbols.
+  function decode(pieces) {
+    const map = new Map();
+    let extra = 256;
+    for (let b = 0; b < 256; b++) {
+      const literal = (33 <= b && b <= 126) || (161 <= b && b <= 172) || b >= 174;
+      map.set(String.fromCharCode(literal ? b : extra++), b);
+    }
+    const bytes = Uint8Array.from(pieces.join(''), ch => map.get(ch));
+    return new TextDecoder().decode(bytes).trim();
+  }
+
+  async function recognize(pixels, { ort, encoder, decoder, next, tokens }) {
+    const image = new ort.Tensor('float32', pixels, [1, 3, 384, 384]);
+    const encoded = await encoder.run({ pixel_values: image });
+    const token = id => new ort.Tensor('int64', BigInt64Array.of(BigInt(id)), [1, 1]);
+    let result = await decoder.run({ input_ids: token(2), encoder_hidden_states: encoded.last_hidden_state });
+    const state = {};
+    const pieces = [];
+    // On the first step both encoder and decoder keys are returned. Subsequent
+    // steps update only decoder keys, so keep the encoder tensors in state.
+    for (let i = 0; i < 512; i++) {
+      const logits = result.logits.data;
+      let id = 0;
+      for (let j = 1; j < logits.length; j++) if (logits[j] > logits[id]) id = j;
+      if (id === 2) return decode(pieces);
+      if (id >= 5 && tokens[id]) pieces.push(tokens[id]);
+      else if (id !== 1 || i !== 0) return '';
+      for (const [name, tensor] of Object.entries(result)) {
+        if (name.startsWith('present.')) state['past_key_values.' + name.slice(8)] = tensor;
+      }
+      state.input_ids = token(id);
+      result = await next.run(state);
+    }
+    return ''; // Never present a truncated formula as a complete result.
+  }
+
+  self.onmessage = async ({ data }) => {
+    try {
+      sessions ??= await load();
+      postMessage({ status: '이미지에서 수식을 읽고 있습니다…' });
+      postMessage({ latex: await recognize(data, sessions) });
+    } catch (error) {
+      console.error('Formula OCR', error);
+      postMessage({ error: sessions ? '수식을 읽지 못했습니다. 수식 한 개만 잘라 다시 시도하세요.'
+        : '인식 도구를 불러오지 못했습니다. 인터넷 연결을 확인하고 최신 브라우저에서 다시 시도하세요.' });
+    }
+  };
+}
+
+// Keep the source URL alive until termination. WebKit can start reading it
+// asynchronously, after the Worker constructor returns.
+let formulaEngine, workerURL;
+let idleTimer;
+function stopFormulaEngine() {
+  formulaEngine?.terminate();
+  formulaEngine = null;
+  URL.revokeObjectURL(workerURL);
+}
+
+function readFormula(pixels, signal, onStatus) {
+  return new Promise((resolve, reject) => {
+    clearTimeout(idleTimer);
+    if (!formulaEngine) {
+      workerURL = URL.createObjectURL(new Blob(['(', formulaWorker.toString(), ')()'], { type: 'text/javascript' }));
+      try { formulaEngine = new Worker(workerURL); }
+      catch (error) {
+        stopFormulaEngine();
+        throw error;
+      }
+    }
+    const worker = formulaEngine;
+    const timeout = setTimeout(() => finish({ error: '인식 시간이 초과되었습니다. 다시 시도하세요.' }), 120000);
+    const cancel = () => finish({ error: '인식을 취소했습니다.' });
+    function finish({ error, latex }) {
+      clearTimeout(timeout);
+      signal.removeEventListener('abort', cancel);
+      worker.onmessage = worker.onerror = null;
+      if (error) {
+        stopFormulaEngine();
+        reject(new Error(error));
+      } else {
+        idleTimer = setTimeout(stopFormulaEngine, 60000);
+        resolve(latex);
+      }
+    }
+    signal.addEventListener('abort', cancel, { once: true });
+    worker.onerror = () => finish({ error: '이 브라우저에서는 이미지 인식을 시작할 수 없습니다.' });
+    worker.onmessage = ({ data }) => data.status ? onStatus(data.status) : finish(data);
+    worker.postMessage(pixels, [pixels.buffer]);
+  });
+}
+
+// Pix2Text often spells out operators (e.g. "l i m") and spaces every token.
+// Keep a separator after commands before letters, and preserve explicit text.
+function cleanFormula(text) {
+  const normalized = normalizeLatexInput(text).replace(/\\(?:small|med|big)skip\b/g, ' ').replace(
+    /\\(?:operatorname\*?|mathrm)\s*\{([a-zA-Z ]+)\}/g,
+    (source, letters) => {
+      const name = letters.replace(/ /g, '');
+      return LATEX_NATIVE_FUNCTIONS.has(name) ? '\\' + name + ' ' : source;
+    }
+  );
+  const parts = normalized.match(/\\(?:text|textrm|textbf|textit|mbox)\s*\{[^{}]*\}|\\[a-zA-Z]+|\\.|\S/g) || [];
+  const latex = parts.map((part, i) => {
+    const previous = parts[i - 1];
+    if (!previous || previous === '{' || part === '}') return part;
+    const afterCommand = /^\\[a-zA-Z]+$/.test(previous) && /^[a-zA-Z]/.test(part);
+    if (afterCommand || /^[=+&]$/.test(previous) || /^[=+&]$/.test(part)) return ' ' + part;
+    return part;
+  }).join('');
+
+  // Hancom doesn't interpret a general \underset as a limit. Pix2Text can
+  // also use plain TeX's infix \atop for two rows, where HWP needs groups.
+  return latex
+    .replace(/\\underset(\{(?:[^{}]|\{[^{}]*\})*\})\{(\\(?:lim|liminf|limsup|min|max|inf|sup))\}/g, '$2_$1')
+    .replace(/(\\left(?:\\[{}|]|[[(|]))([^{}]+?)\\atop\b\s*([^{}]+?)(?=\\right)/g,
+      (source, left, top, bottom) => {
+        if (/\\(?:left|right|atop)\b/.test(top + bottom)) return source;
+        return left + '{' + top + '}\\atop{' + bottom + '}';
+      });
+}
