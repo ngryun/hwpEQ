@@ -18,6 +18,7 @@
 <script defer src="js/latex-parser.js"></script>
 <script defer src="js/converter.js"></script>
 <script defer src="js/equation-image.js"></script>
+<script defer src="js/hwp-equation.js"></script>
 <script defer src="js/ocr-layout.js"></script>
 <script defer src="js/ocr-roots.js"></script>
 <script defer src="js/ocr-photo.js"></script>
@@ -146,8 +147,8 @@
       <section class="panel" id="output-panel">
         <div class="panel-header">
           <label class="panel-label" id="output-label" for="output-area"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-page"/></svg><span id="output-title">HWP 결과</span></label>
-          <button class="btn primary" id="copy-output" aria-label="변환 결과 복사" disabled>
-            <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-copy"/></svg><span>결과 복사</span>
+          <button class="btn" id="copy-output" aria-label="변환 결과 코드 복사" disabled>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-copy"/></svg><span>코드 복사</span>
           </button>
         </div>
         <textarea id="output-area" readonly placeholder="변환 결과가 여기에 표시됩니다." spellcheck="false"></textarea>
@@ -176,6 +177,14 @@
       <button class="btn icon-btn" id="download-image" title="PNG 저장" aria-label="PNG 이미지 저장" disabled>
         <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-download"/></svg>
       </button>
+      <div class="equation-tools">
+        <button class="btn" id="download-hwpx" title="편집할 수 있는 수식 한 개를 한글 문서로 저장" disabled>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-page"/></svg>HWPX 저장
+        </button>
+        <button class="btn primary" id="copy-equation" title="한글 본문에 바로 붙여넣을 수 있는 수식 개체 복사" disabled>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-copy"/></svg><span id="copy-equation-label">수식 개체 복사</span>
+        </button>
+      </div>
     </div>
     <div class="preview-content" id="preview" tabindex="0" role="region" aria-labelledby="preview-label"></div>
   </section>
@@ -191,6 +200,7 @@
       <summary>라이선스 및 참고 자료</summary>
       <p>본 제품은 한글과컴퓨터의 한글 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다. 관련 문서는 <a href="https://cdn.hancom.com/link/docs/%ED%95%9C%EA%B8%80%EB%AC%B8%EC%84%9C%ED%8C%8C%EC%9D%BC%ED%98%95%EC%8B%9D_%EC%88%98%EC%8B%9D_revision1.3.pdf" target="_blank" rel="noopener noreferrer">한글 문서 파일 형식 - 수식</a>에서 확인할 수 있습니다.</p>
       <p>수식 렌더링은 <a href="https://katex.org/" target="_blank" rel="noopener noreferrer">KaTeX</a>를 사용하며, KaTeX는 <a href="vendor/katex/LICENSE">MIT License</a>로 배포됩니다.</p>
+      <p>한글 수식 개체 생성과 HWPX 저장에는 <a href="https://github.com/edwardkim/rhwp" target="_blank" rel="noopener noreferrer">rhwp</a>를 사용합니다. <a href="vendor/rhwp/LICENSE">MIT 라이선스</a> · <a href="vendor/rhwp/notices.zip" download>제3자 고지</a></p>
       <p>꽃잎 애니메이션에 Three.js(<a href="vendor/three/LICENSE">MIT</a>)를, 제목에는 나눔명조(<a href="vendor/title-font/OFL.txt">SIL Open Font License</a>)를 사용합니다.</p>
       <p>이미지 인식에는 <a href="https://huggingface.co/breezedeus/pix2text-mfr">Pix2Text-MFR</a>의 <a href="https://huggingface.co/allahurodrigues/pix2text-mfr-int8-kv">경량 모델</a>과 <a href="https://onnxruntime.ai/">ONNX Runtime Web</a>을 사용합니다. 두 프로젝트 모두 MIT 라이선스로 배포됩니다.</p>
     </details>
@@ -236,7 +246,10 @@
   </div>
   <div class="instructions">
     <h3>수식 변환하기</h3>
-    <p>변환 방향을 고르고 수식 한 개를 입력하세요. LaTeX는 <code>$ … $</code>나 <code>\[ … \]</code>로 감싸도 됩니다. 한글에서는 수식 편집기의 스크립트 입력란에 HWP 결과를 붙여넣으세요.</p>
+    <p>변환 방향을 고르고 수식 한 개를 입력하세요. LaTeX는 <code>$ … $</code>나 <code>\[ … \]</code>로 감싸도 됩니다.</p>
+    <h3>한글 본문에 붙여넣기</h3>
+    <p><strong>수식 개체 복사</strong>를 누른 뒤 한글 본문에서 Ctrl+V 또는 Mac의 ⌘V를 누르세요. 붙인 수식을 두 번 클릭하면 편집할 수 있습니다. 두 변환 방향 모두 한글 수식을 복사합니다.</p>
+    <p>Mac에서는 Chrome을 권장합니다. Safari처럼 클립보드에서 수식 정보가 사라지는 브라우저나 붙여넣기가 안 되는 한글 버전에서는 <strong>HWPX 저장</strong>으로 받은 문서를 한글에서 열어 수식을 복사하세요. 기존처럼 수식 편집기에 스크립트를 넣으려면 HWP 결과의 <strong>코드 복사</strong>를 사용하세요.</p>
     <h3>수식 이미지로 입력하기</h3>
     <p>손글씨 사진이나 인쇄된 수식을 붙여넣거나 <strong>이미지 인식</strong>으로 여세요. 휴대폰에서는 <strong>촬영</strong>을 눌러 종이와 카메라를 평행하게 두고 찍으세요. HEIC 사진이 열리지 않으면 JPG로 저장해 주세요.</p>
     <p>여러 줄이 찍혔다면 <strong>영역 선택</strong>을 눌러 수식 하나만 감싸세요. 지수, 분모, 행렬의 양쪽 괄호까지 포함하세요. 작은 수식은 <strong>선택 확대</strong>로 키워 범위를 조절할 수 있습니다.</p>

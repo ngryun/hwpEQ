@@ -278,6 +278,13 @@ button > svg, .save-info svg, .panel-label svg {
 /* Preview */
 .preview-section { margin-top: 18px; }
 .preview-section .panel-header { padding-block: 12px; }
+.equation-tools {
+  display: flex;
+  gap: 8px;
+  padding-left: 14px;
+  margin-left: 4px;
+  border-left: 1px solid var(--line);
+}
 .zoom {
   gap: 2px;
   margin-right: 4px;
@@ -566,21 +573,25 @@ dialog .plain { width: 34px; }
     margin: -18px 0;
     z-index: 1;
   }
-  .preview-section .panel-header { padding-block: 10px; }
+  .preview-section .panel-header { padding-block: 10px; flex-wrap: wrap; }
+  .equation-tools { flex-basis: 100%; padding: 5px 0 0; margin: 0; border: 0; }
+  .equation-tools .btn { flex: 1; }
+  .equation-tools .btn.primary { flex: 1.35; padding: 0 5px; }
   .preview-content { --math-size: 1.6rem; min-height: 132px; padding: 20px 12px; }
   .examples { margin-top: 24px; }
   .example-chips { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 10px; }
   .example-chip { min-height: 90px; gap: 5px; padding: 10px 4px; }
   .example-chip .katex { font-size: 1.05rem; }
 }
+@media (max-width: 560px), (min-width: 761px) and (max-width: 860px) {
+  #copy-image { font-size: 0; width: 34px; gap: 0; padding: 0; }
+}
 @media (max-width: 560px) {
   .zoom { border: 0; padding: 0; margin: 0; }
-  .preview-section .panel-header { flex-wrap: wrap; }
   .btn { padding: 0 9px; font-size: 12px; }
   .zoom button { width: 26px; height: 34px; }
   #zoom-reset { width: 38px; font-size: 12px; }
   .icon-btn { padding: 0; width: 34px; }
-  #copy-image { font-size: 0; width: 34px; gap: 0; padding: 0; }
   footer { flex-direction: column; align-items: center; font-size: 12px; }
   summary { margin: auto; }
 }

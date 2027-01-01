@@ -8,6 +8,8 @@ const undoBtn = byId('undo-input');
 const exampleChips = byId('example-chips');
 const copyImageBtn = byId('copy-image');
 const downloadBtn = byId('download-image');
+const copyEquationBtn = byId('copy-equation');
+const downloadHwpxBtn = byId('download-hwpx');
 const copyInputBtn = byId('copy-input');
 const copyOutputBtn = byId('copy-output');
 const clearInputBtn = byId('clear-input');
@@ -167,6 +169,7 @@ function convert() {
   outputArea.value = result;
   byId('output-count').textContent = result.length + '자';
   copyOutputBtn.disabled = swapBtn.disabled = !result;
+  updateEquationButtons();
   copyImageBtn.disabled = downloadBtn.disabled = true;
   preview.replaceChildren();
   preview.classList.remove('preview-error');
@@ -223,13 +226,69 @@ async function handleCopy(textarea) {
   }
 }
 
-function downloadBlob(blob) {
+function downloadBlob(blob, filename = 'equation.png') {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'equation.png';
+  link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+let exportingEquation = false;
+// WebKit removes the HWP JSON comment from public.html, even on a successful write.
+const stripsEquation = window.navigator?.vendor?.startsWith('Apple');
+if (stripsEquation) {
+  byId('copy-equation-label').textContent = '개체 복사 안내';
+  copyEquationBtn.title = 'Chrome으로 열거나 HWPX 저장을 이용하세요.';
+}
+
+function currentEquation() {
+  return (mode === 'hwp2latex' ? inputArea : outputArea).value.trim();
+}
+
+function updateEquationButtons() {
+  copyEquationBtn.disabled = downloadHwpxBtn.disabled = exportingEquation || !currentEquation();
+}
+
+async function exportEquation(asFile) {
+  const source = currentEquation();
+  if (exportingEquation || !source) return;
+  if (!asFile && stripsEquation) {
+    notify('이 브라우저는 수식 정보를 지웁니다. Chrome으로 열거나 HWPX 저장을 이용하세요.');
+    return;
+  }
+  if (!asFile && (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined')) {
+    notify('이 브라우저에서는 개체 복사를 지원하지 않습니다. HWPX 저장을 이용하세요.');
+    return;
+  }
+  exportingEquation = true;
+  updateEquationButtons();
+  notify('한글 수식 개체를 준비하고 있습니다.');
+  let creationFailed = false;
+  try {
+    const payload = hwpEquation.create(source, asFile).then(blob => {
+      if (source !== currentEquation()) throw new Error('Equation changed');
+      return blob;
+    });
+    // A browser can reject write() before requesting the promised data.
+    payload.catch(() => { creationFailed = true; });
+    if (asFile) {
+      downloadBlob(await payload, 'equation.hwpx');
+      notify('한글에서 열어 편집할 수 있는 HWPX 파일로 저장합니다.');
+    } else {
+      await navigator.clipboard.write([new ClipboardItem({ 'text/html': payload })]);
+      if (source === currentEquation()) notify('수식 개체를 복사했습니다. 한글 본문에 붙여넣으세요.');
+    }
+  } catch {
+    if (source !== currentEquation()) return;
+    notify(asFile || creationFailed
+      ? '수식 개체를 만들지 못했습니다. 수식과 rhwp 파일을 확인해 주세요.'
+      : '개체 복사가 차단되었습니다. HWPX 저장을 이용하세요.');
+  } finally {
+    exportingEquation = false;
+    updateEquationButtons();
+  }
 }
 
 async function exportImage(copy) {
@@ -450,6 +509,8 @@ window.addEventListener('drop', event => {
 
 copyInputBtn.addEventListener('click', () => handleCopy(inputArea));
 copyOutputBtn.addEventListener('click', () => handleCopy(outputArea));
+copyEquationBtn.addEventListener('click', () => exportEquation(false));
+downloadHwpxBtn.addEventListener('click', () => exportEquation(true));
 copyImageBtn.addEventListener('click', () => exportImage(true));
 downloadBtn.addEventListener('click', () => exportImage(false));
 clearInputBtn.addEventListener('click', () => replaceDraft(''));

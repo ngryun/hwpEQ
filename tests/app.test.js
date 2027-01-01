@@ -559,3 +559,59 @@ test("review applies one reading to both fields, preserves undo and ignores stal
   assert.deepEqual(calls, ["original", "original", "retry"]);
   elements["close-image"].click();
 });
+
+function equationPage(create, write) {
+  const page = loadPage(createStorage(), undefined, {
+    hwpEquation: { create },
+    navigator: { clipboard: { write } },
+    ClipboardItem: class { constructor(entries) { this.entries = entries; } },
+    clearTimeout() {}, setTimeout() {}
+  });
+  return page;
+}
+
+test("copy equation always uses the HWP side, even without a KaTeX preview", async () => {
+  const copies = [];
+  const page = equationPage(async (script, file) => {
+    assert.equal(file, false);
+    return script;
+  }, async ([item]) => { copies.push(await item.entries["text/html"]); });
+  const button = page.elements["copy-equation"];
+  page.type("\\frac{a}{b}");
+  const result = page.output.value;
+  assert.equal(page.elements["copy-image"].disabled, true);
+  await button.click();
+  page.hwp();
+  page.type("  sqrt {a+b}  ");
+  await button.click();
+  assert.deepEqual(copies, [result, "sqrt {a+b}"]);
+  page.type("");
+  assert.equal(button.disabled, true);
+  assert.equal(page.elements["download-hwpx"].disabled, true);
+  await button.click();
+  assert.equal(copies.length, 2);
+});
+
+test("equation clipboard payload is requested on the click and cancelled after an edit", async () => {
+  let resolve, payload;
+  const page = equationPage(() => new Promise(done => { resolve = done; }),
+    async ([item]) => { payload = item.entries["text/html"]; await payload; });
+  const button = page.elements["copy-equation"];
+  const pending = button.click();
+  assert.ok(payload);
+  assert.equal(button.disabled, true);
+  page.type("x+2");
+  resolve("obsolete");
+  await pending;
+  await assert.rejects(payload, /changed/);
+  assert.equal(page.elements["copy-status"].textContent, "");
+  assert.equal(button.disabled, false);
+});
+
+test("clipboard rejection leaves HWPX available and never claims a successful copy", async () => {
+  const page = equationPage(async () => "html", async () => { throw new Error("denied"); });
+  await page.elements["copy-equation"].click();
+  assert.match(page.elements["copy-status"].textContent, /HWPX/);
+  assert.equal(page.elements["download-hwpx"].disabled, false);
+  assert.equal(page.elements["copy-equation"].disabled, false);
+});
