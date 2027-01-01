@@ -25,10 +25,13 @@ const cropDialog = byId('crop-dialog');
 const cropPreview = byId('crop-preview');
 const retryPhotoBtn = byId('retry-photo');
 const otherFormulaBtn = byId('other-formula');
+const reviewBtn = byId('review-formulas');
+const reviewDialog = byId('review-dialog');
 const preciseOCR = byId('precise-ocr');
 let imageJob;
 let imageUrl;
 let imageInput, activeCrop, imageChoice, otherChoice;
+let imageCandidates = [];
 let editedSinceImage = false;
 
 const examples = [
@@ -251,15 +254,23 @@ async function exportImage(copy) {
   }
 }
 
+function clearImageChoices() {
+  if (reviewDialog.open) reviewDialog.close();
+  imageCandidates = [];
+  imageChoice = otherChoice = null;
+  reviewBtn.hidden = otherFormulaBtn.hidden = true;
+}
+
 function closeImage() {
   imageJob?.abort();
   imageJob = null;
   if (cropDialog.open) cropDialog.close();
   cropPreview.hidden = true;
   cropPreview.width = 0;
-  imageInput = activeCrop = imageChoice = otherChoice = null;
+  clearImageChoices();
+  imageInput = activeCrop = null;
   editedSinceImage = false;
-  cropBtn.hidden = retryPhotoBtn.hidden = otherFormulaBtn.hidden = true;
+  cropBtn.hidden = retryPhotoBtn.hidden = true;
   if (imageUrl) {
     URL.revokeObjectURL(imageUrl);
     imageUrl = null;
@@ -272,7 +283,8 @@ function closeImage() {
 function showImageChoice(choice, alternative) {
   imageChoice = choice;
   otherChoice = alternative;
-  otherFormulaBtn.hidden = !alternative;
+  reviewBtn.hidden = imageCandidates.length < 2;
+  otherFormulaBtn.hidden = !alternative || !reviewBtn.hidden;
   replaceDraft(choice.latex, 'latex2hwp', { keepImage: true });
   imageLabel.textContent = choice.precise ? '손글씨 정밀 인식 완료' :
     choice.fallback ? '기본 인식 완료 (정밀 인식 실패)' :
@@ -283,6 +295,8 @@ function showImageChoice(choice, alternative) {
     imageStatus.textContent = '원본과 행·열 구분, 괄호, 정렬을 비교해 주세요.';
   } else if (choice.photo && !preciseOCR.checked) {
     imageStatus.textContent = '손글씨라면 ‘손글씨 정밀 인식’을 켜세요. 같은 사진을 다시 읽습니다.';
+  } else if (!reviewBtn.hidden) {
+    imageStatus.textContent = '‘후보 비교’에서 원본과 ' + imageCandidates.length + '개 수식을 비교하고 선택할 수 있습니다.';
   } else if (alternative) {
     imageStatus.textContent = '두 결과가 다릅니다. ‘다른 결과 보기’로 숫자와 부호를 비교하고 LaTeX 입력란에서 고칠 수 있습니다.';
   } else if (choice.photo) {
@@ -315,6 +329,7 @@ function showImageRegion(crop) {
 
 async function recognizeImage(file, { crop = null, forcePhoto = false } = {}) {
   const previous = forcePhoto && imageChoice?.latex === inputArea.value ? imageChoice : null;
+  const earlier = previous ? imageCandidates : [];
   closeImage();
   const job = new AbortController();
   imageJob = job;
@@ -351,7 +366,19 @@ async function recognizeImage(file, { crop = null, forcePhoto = false } = {}) {
     }
     // Keep the original visible while the user corrects the editable LaTeX.
     imageJob = null;
-    showImageChoice(best, previous && previous.latex !== best.latex ? previous : best.alternative);
+    const alternative = previous && previous.latex !== best.latex ? previous : best.alternative;
+    if (best.precise || previous?.precise) {
+      const seen = new Set();
+      for (const choice of [best, alternative, ...(best.candidates || []), ...earlier, best.alternative]) {
+        if (imageCandidates.length === 6) break;
+        if (!choice?.valid) continue;
+        const key = choice.latex.replace(/\\[!,;:]/g, '');
+        if (seen.has(key)) continue;
+        seen.add(key);
+        imageCandidates.push(choice);
+      }
+    }
+    showImageChoice(best, alternative);
   } catch (error) {
     if (job.signal.aborted) return;
     imageJob = null;
@@ -392,8 +419,16 @@ retryPhotoBtn.addEventListener('click', () => {
 otherFormulaBtn.addEventListener('click', () => {
   if (otherChoice) showImageChoice(otherChoice, imageChoice);
 });
+reviewBtn.addEventListener('click', () => {
+  if (imageCandidates.length < 2) return;
+  const source = cropPreview.hidden ? imageSource : cropPreview;
+  openFormulaReview(source, imageCandidates, imageCandidates.indexOf(imageChoice), index => {
+    const choice = imageCandidates[index];
+    if (choice && choice !== imageChoice) showImageChoice(choice, imageChoice);
+  });
+});
 window.addEventListener('paste', event => {
-  if (event.defaultPrevented || byId('help').open || cropDialog.open) return;
+  if (event.defaultPrevented || byId('help').open || cropDialog.open || reviewDialog.open) return;
   const clipboard = event.clipboardData;
   const isImage = file => file && (file.type.startsWith('image/') || isPhonePhoto(file));
   const image = Array.from(clipboard?.files || []).find(isImage)
@@ -409,7 +444,7 @@ window.addEventListener('drop', event => {
   const files = event.dataTransfer?.files;
   if (!files?.length) return;
   event.preventDefault();
-  if (!byId('help').open && !cropDialog.open) return recognizeImage(files[0]);
+  if (!byId('help').open && !cropDialog.open && !reviewDialog.open) return recognizeImage(files[0]);
 });
 
 copyInputBtn.addEventListener('click', () => handleCopy(inputArea));
@@ -437,9 +472,13 @@ modeBtns.forEach(b => b.addEventListener('click', () => {
 }));
 inputArea.addEventListener('input', () => {
   // Native edits start a new undo history. Don't let the restore button erase them.
-  if (imageInput) editedSinceImage = true;
-  otherChoice = null;
-  otherFormulaBtn.hidden = true;
+  if (imageInput && !editedSinceImage) {
+    editedSinceImage = true;
+    if (!reviewBtn.hidden || !otherFormulaBtn.hidden) {
+      imageStatus.textContent = '직접 수정한 수식을 원본과 비교해 주세요.';
+    }
+  }
+  clearImageChoices();
   undoStacks[mode].length = 0;
   handleInput();
 });

@@ -507,3 +507,55 @@ test("precise OCR is opt-in, persists, re-reads the current photo and respects e
   assert.equal(loadPage(storage).elements["precise-ocr"].checked, false);
   page.elements["close-image"].click();
 });
+
+test("review applies one reading to both fields, preserves undo and ignores stale selections", async () => {
+  const storage = createStorage();
+  const calls = [];
+  let review;
+  const page = loadPage(storage, async pixels => {
+    calls.push(pixels);
+    if (pixels === "retry") return { latex: "y" };
+    return { latex: "x", choices: [{ latex: "X" }, { latex: "X" }, { latex: "\\sqrt{x}" }] };
+  }, {
+    prepareFormulaImage: (image, options) => ({ pen: options.forcePhoto ? "retry" : "original" }),
+    openFormulaReview(source, choices, active, select) {
+      review = { source, formulas: Array.from(choices, c => c.latex), active, select };
+    }
+  });
+  const { elements } = page;
+  const button = elements["review-formulas"];
+  elements["precise-ocr"].checked = true;
+  await pasteImage(page);
+  assert.equal(button.hidden, false);
+  assert.equal(elements["other-formula"].hidden, true);
+  button.click();
+  assert.equal(review.source, elements["image-source"]);
+  assert.deepEqual(review.formulas, ["x", "X", "\\sqrt{x}"]);
+  assert.equal(review.active, 0);
+  review.select(2);
+  assert.equal(page.input.value, "\\sqrt{x}");
+  assert.equal(page.output.value, "sqrt{x}");
+  assert.equal(loadPage(storage).input.value, "\\sqrt{x}");
+  button.click();
+  assert.equal(review.active, 2);
+  review.select(2);
+  assert.deepEqual(calls, ["original"]);
+  elements["undo-input"].click();
+  assert.equal(page.input.value, "x");
+  assert.equal(button.hidden, true);
+
+  await pasteImage(page);
+  await elements["retry-photo"].click();
+  button.click();
+  assert.deepEqual(review.formulas, ["y", "x", "X", "\\sqrt{x}"]);
+  elements["review-dialog"].open = true;
+  page.window.paste({ clipboardData: { files: [png] }, preventDefault: assert.fail });
+  page.window.drop({ dataTransfer: { files: [png] }, preventDefault() {} });
+  page.type("my correction");
+  assert.equal(elements["review-dialog"].open, false);
+  assert.equal(button.hidden, true);
+  review.select(1);
+  assert.equal(page.input.value, "my correction");
+  assert.deepEqual(calls, ["original", "original", "retry"]);
+  elements["close-image"].click();
+});

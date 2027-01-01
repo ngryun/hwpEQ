@@ -111,3 +111,69 @@ test("cancellation while comparing handwriting never starts another model", asyn
   await assert.rejects(task, { name: "AbortError" });
   assert.deepEqual(calls, ["paper", "corrected"]);
 });
+
+test("a decoder alternative must be renderable and cannot replace a clear letter by itself", async () => {
+  const { task, calls } = penRead({ paper: {
+    latex: "P_{xy}", worst: .14,
+    choices: [{ latex: "P_{x" }, { latex: "p_{xy}", reason: "대소문자" }, { latex: "P_{x}y" }]
+  } });
+  const result = await task;
+  assert.equal(result.latex, "P_{xy}");
+  assert.deepEqual(Array.from(result.candidates, c => c.latex), ["p_{xy}", "P_{x}y"]);
+  assert.equal(result.alternative.reason, "대소문자");
+  assert.deepEqual(calls, ["paper"]);
+});
+
+test("only a repeated, model-supported element spelling in a reaction can replace a digit", async () => {
+  const choose = async (latex, alternative) => (await penRead({ paper: {
+    latex, choices: [{ from: "5", to: "S", latex: alternative }]
+  } }).task).latex;
+  assert.equal(await choose("5n+O_{2}=5nO_{2}\\downarrow", "Sn+O_{2}=SnO_{2}\\downarrow"),
+    "Sn + O_{2} = SnO_{2}\\downarrow");
+  assert.equal(await choose("5n+x_{2}=5nx_{2}", "Sn+x_{2}=Snx_{2}"), "5n + x_{2} = 5nx_{2}");
+  assert.match(await choose("5n+O_{2}=5nO_{2}\\downarrow", "Sn+O_{2}=SnO_{3}\\downarrow"), /^5n/);
+});
+
+test("color correction must confirm a close digit alternative without changing other symbols", async () => {
+  const check = (color, gap = .2) => penRead({
+    paper: { latex: "x_4", worst: .7, choices: [{ latex: "x_9", from: "4", to: "9", gap }] },
+    color
+  }, { cleanedPen: null, colorPen: () => "color" });
+  const result = await check({ latex: "x_9", worst: .35 }).task;
+  assert.equal(result.latex, "x_9");
+  assert.equal(result.alternative.latex, "x_4");
+  for (const color of [{ latex: "y_9" }, { latex: "x_9", worst: .89 }, new Error("offline")]) {
+    assert.equal((await check(color).task).latex, "x_4");
+  }
+  const { task, calls } = check({ latex: "x_9" }, 2);
+  await task;
+  assert.deepEqual(calls, ["paper"]);
+  const aborted = check(controller => { controller.abort(); return { latex: "x_9" }; });
+  await assert.rejects(aborted.task, { name: "AbortError" });
+  assert.deepEqual(aborted.calls, ["paper", "color"]);
+});
+
+test("automatic contrast and padding retries need supporting readings, preserving punctuation", async () => {
+  const compare = (tinyPen, corrected, retry) => penRead({
+    paper: { latex: "a\\therefore b", worst: .8, choices: [{ latex: "a\\because b", worst: 1.5 }] },
+    corrected: { latex: corrected, worst: .75 },
+    retry: { latex: retry, worst: .85 }
+  }, { tinyPen, retryPen: () => "retry" });
+  assert.equal((await compare(true, "ab", "a\\because b").task).latex, "a\\because b");
+  assert.equal((await compare(true, "ab", "a\\because c").task).latex, "a\\therefore b");
+  assert.equal((await compare(false, "a\\because b", "a.\\because b").task).latex, "a.\\because b");
+  const { task, calls } = compare(false, "ab", "a\\because b");
+  await task;
+  assert.deepEqual(calls, ["paper", "corrected"]);
+});
+
+test("a very uncertain high-contrast read can fall back to milder contrast on tiny handwriting", async () => {
+  const { task, calls } = penRead({
+    paper: { latex: "a-b", worst: .7, choices: [{ latex: "a-6", worst: 1.7 }] },
+    corrected: { latex: "ab", worst: .9 },
+    1.75: { latex: "a6", worst: 1.4 },
+    1.5: { latex: "a-6", worst: .75 }
+  }, { tinyPen: true, retryPen: contrast => contrast });
+  assert.equal((await task).latex, "a-6");
+  assert.deepEqual(calls, ["paper", "corrected", 1.75, 1.5]);
+});

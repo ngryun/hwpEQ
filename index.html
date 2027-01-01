@@ -26,6 +26,7 @@
 <script defer src="js/ocr-math.js"></script>
 <script defer src="js/formula-ocr.js"></script>
 <script defer src="js/ocr-crop.js"></script>
+<script defer src="js/ocr-review.js"></script>
 <script defer src="js/app.js"></script>
 </head>
 <body>
@@ -90,6 +91,9 @@
         </button>
         <button class="btn" id="retry-photo" hidden>손글씨 보정</button>
         <button class="btn" id="other-formula" hidden>다른 결과 보기</button>
+        <button class="btn" id="review-formulas" aria-haspopup="dialog" aria-controls="review-dialog" hidden>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-eye"/></svg>후보 비교
+        </button>
       </div>
     </div>
     <button class="plain" id="close-image" aria-label="원본 닫기">
@@ -200,6 +204,15 @@
     <button class="btn primary" id="crop-apply">선택 영역 인식</button>
   </div>
 </dialog>
+<dialog id="review-dialog" aria-labelledby="review-title" aria-describedby="review-help">
+  <div class="panel-header">
+    <h2 class="panel-label" id="review-title"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-eye"/></svg>판독 후보 비교</h2>
+    <form method="dialog"><button class="plain" aria-label="후보 비교 닫기" autofocus><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></form>
+  </div>
+  <canvas id="review-source" role="img" aria-label="판독한 손글씨 원본"></canvas>
+  <p id="review-help">원본과 일치하는 수식을 누르면 LaTeX와 HWP 결과가 함께 바뀝니다.</p>
+  <div id="review-choices" role="group" aria-label="판독 후보"></div>
+</dialog>
 <dialog id="help" aria-labelledby="help-title">
   <div class="panel-header">
     <h2 class="panel-label" id="help-title">사용법</h2>
@@ -212,6 +225,7 @@
     <p>손글씨 사진이나 인쇄된 수식을 붙여넣거나 <strong>이미지 인식</strong>으로 여세요. 휴대폰에서는 <strong>촬영</strong>을 눌러 종이와 카메라를 평행하게 두고 찍으세요. HEIC 사진이 열리지 않으면 JPG로 저장해 주세요.</p>
     <p>여러 줄이 찍혔다면 <strong>영역 선택</strong>을 눌러 수식 하나만 감싸세요. 지수, 분모, 행렬의 양쪽 괄호까지 포함하세요. 작은 수식은 <strong>선택 확대</strong>로 키워 범위를 조절할 수 있습니다.</p>
     <p>필기한 수식은 <strong>손글씨 정밀 인식</strong>을 켜고 붙여넣으세요. 이 브라우저에 선택을 기억합니다. 인쇄된 수식은 이 옵션을 끄면 기본 인식으로 읽습니다.</p>
+    <p>정밀 인식 후 <strong>후보 비교</strong>가 나타나면 원본을 보며 숫자, 대소문자, 첨자를 확인하세요. 원하는 수식을 누르면 바로 적용됩니다.</p>
     <p>정밀 인식에는 Wei Zhuo의 <a href="https://huggingface.co/wei2hu0/screen2tex-student" target="_blank" rel="noopener noreferrer">screen2tex student</a> 원본 모델을 사용합니다. 이 모델은 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/deed.ko" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a>에 따라 비상업적 용도로만 사용할 수 있습니다.</p>
     <p>손글씨를 잘못 읽으면 <strong>손글씨 보정</strong>으로 다시 시도하세요. <strong>다른 결과 보기</strong>가 나타나면 원본과 비교해 더 정확한 수식을 고르세요.</p>
     <p>인식이 불확실하면 이미지 크기를 바꾸거나 근호 위의 작은 숫자를 따로 읽습니다. 표시된 행·열 수와 부호, 지수를 원본과 비교하세요. LaTeX 입력란에서 고치면 HWP 결과도 함께 바뀝니다.</p>

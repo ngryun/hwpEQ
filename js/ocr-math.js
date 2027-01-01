@@ -165,15 +165,104 @@ async function recognizePreparedFormula(prepared, signal, status, read, katex) {
   return prepared.pen ? { ...result, fallback: true } : result;
 }
 
+// A digit followed by an unpaired lowercase letter can be a two-letter
+// element symbol. Require the same substitution on both sides, a reaction
+// marker and otherwise identical molecules. Never generate new symbols.
+function consistentReaction(original, candidate) {
+  const { from, to } = candidate;
+  if (!/^\d$/.test(from) || !/^[A-Z]$/.test(to)) return false;
+  const text = original.replace(/\s/g, '');
+  if (!/\\(?:uparrow|downarrow|rightarrow)/.test(text) || !/_\{\d+\}/.test(text)) return false;
+  const sides = text.split(/=|\\rightarrow/);
+  if (sides.length !== 2) return false;
+  const symbol = sides[0].match(new RegExp('(?:^|\\+)(' + from + '[a-z])'))?.[1];
+  if (!symbol || !new RegExp('(?:^|\\+)' + symbol).test(sides[1])) return false;
+  const corrected = sides.map(side => side.split('+').map(term =>
+    term.startsWith(symbol) ? to + term.slice(1) : term));
+  const molecule = /^\d*(?:[A-Z][a-z]?(?:_\{\d+\})?)+(?:\\(?:up|down)arrow)?$/;
+  return corrected.flat().every(term => molecule.test(term)) &&
+    corrected.map(side => side.join('+')).join(text.includes('=') ? '=' : '\\rightarrow') ===
+      candidate.latex.replace(/\s/g, '');
+}
+
 // Keep a natural aspect ratio and the original paper for this model. Its
 // token probabilities are not calibrated against the general OCR model.
 async function recognizeHandwriting(prepared, signal, status, read, katex) {
+  const evaluate = result => ({
+    ...evaluateFormula(result, prepared.layout, katex), precise: true, photo: true
+  });
   const check = async pixels => {
+    signal.throwIfAborted();
     const reading = await read(pixels, signal, status);
     signal.throwIfAborted();
-    return { ...evaluateFormula(reading, prepared.layout, katex), precise: true, photo: true };
+    return reading;
   };
-  const first = await check(prepared.pen);
+  const raw = await check(prepared.pen);
+  const first = { ...evaluate(raw), reason: '원본 판독' };
+  const readVariant = async pixels => ({ ...evaluate(await check(pixels)), reason: '사진 보정' });
+  const previous = await compareHandwriting(first, prepared, signal, status, readVariant, katex);
+  const choices = (raw.choices || []).map(({ reason, from, to, gap, ...reading }) =>
+    ({ ...evaluate(reading), reason, from, to, gap })).filter(c => c.valid && !c.mismatch);
+  if (!choices.length) return previous;
+
+  // A second decoder path alone is insufficient to replace the first.
+  // Require either consistent notation or agreement with a separate image.
+  let best = previous;
+  if (previous.latex === first.latex && !previous.mismatch) {
+    try {
+      best = await verifyHandwriting(previous, choices, prepared, readVariant, status);
+    } catch {
+      signal.throwIfAborted();
+    }
+  }
+  const candidates = [previous, ...choices, previous.alternative].filter(c => c?.valid && c.latex !== best.latex);
+  return { ...best, candidates, alternative: candidates[0] };
+}
+
+async function verifyHandwriting(first, choices, prepared, read, status) {
+  const reaction = choices.find(c => consistentReaction(first.latex, c));
+  if (reaction) return { ...reaction, reason: '원소 기호' };
+
+  const digit = choices.find(c => c.gap < Math.LN2 && /^\d$/.test(c.from) && /^\d$/.test(c.to));
+  const color = digit && prepared.colorPen?.();
+  if (color) {
+    status('배경의 색선을 지우고 숫자를 다시 확인하고 있습니다…');
+    const verified = await read(color);
+    return verified.valid && verified.latex === digit.latex && verified.worst < first.worst
+      ? { ...verified, reason: '배경색 보정' } : first;
+  }
+
+  // When neither reading is confident, reuse the manual contrast/padding
+  // settings. A new reading must corroborate a complete decoder path.
+  const second = first.alternative;
+  if (!prepared.retryPen || !second || first.worst < .5 || second.worst < .5) return first;
+  const agreed = choices.find(c => c.latex === second.latex);
+  if (!agreed && !prepared.tinyPen) return first;
+  const pixels = prepared.retryPen(1.75);
+  if (!pixels) return first;
+  status('작은 글자와 기호를 다시 대조하고 있습니다…');
+  let verified = await read(pixels);
+  // If strong contrast merges a narrow stroke, try the milder setting.
+  if (prepared.tinyPen && verified.worst > 1 && verified.latex !== first.latex &&
+      !choices.some(c => c.latex === verified.latex)) {
+    const milder = prepared.retryPen(1.5);
+    if (milder) {
+      const other = await read(milder);
+      if (other.valid && other.worst < verified.worst) verified = other;
+    }
+  }
+  if (!verified.valid || verified.mismatch) return first;
+  if (choices.some(c => c.latex === verified.latex && verified.worst < c.worst)) return verified;
+  // A tightly cropped sentence separator may disappear in cleanup.
+  // Preserve it only if the two other paths agree on both clauses.
+  const joined = verified.latex.replace(/\.(?=\\(?:because|therefore)\b)/g, '');
+  if (agreed && joined !== verified.latex && joined === agreed.latex && verified.worst < agreed.worst) {
+    return verified;
+  }
+  return first;
+}
+
+async function compareHandwriting(first, prepared, signal, status, check, katex) {
   if (!prepared.cleanedPen || (first.valid && !first.mismatch && first.worst < .3 && !prepared.forcePhoto)) {
     return first;
   }

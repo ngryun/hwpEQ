@@ -141,7 +141,7 @@ function formulaWorker() {
     return { id, stepLoss: Math.log(sum) };
   }
 
-  async function recognizePen({ gray, width, height }, { ort, encoder, decoder, tokens }) {
+  async function recognizePen({ gray, width, height, review }, { ort, encoder, decoder, tokens }) {
     const img = new ort.Tensor('float32', gray, [1, 1, height, width]);
     const inputs = { ...await encoder.run({ img }) };
     // The four decoder layers consume cached self-attention keys and
@@ -151,23 +151,79 @@ function formulaWorker() {
         inputs['past_' + key + i] = new ort.Tensor('float32', new Float32Array(0), [1, 6, 0, 64]);
       }
     }
-    const pieces = [];
-    let loss = 0, worst = 0, previous = 1;
-    for (let i = 0; i < 512; i++) {
-      inputs.ids = new ort.Tensor('int64', BigInt64Array.of(BigInt(previous)), [1, 1]);
-      const output = await decoder.run(inputs);
-      const { id, stepLoss } = greedy(output.logits.data);
-      loss += stepLoss;
-      worst = Math.max(worst, stepLoss);
-      if (id === 2) return { latex: decodePen(pieces), loss, worst, tokenCount: i + 1 };
-      if (id < 4 || !tokens[id]) return { latex: '' };
-      pieces.push(tokens[id]);
-      previous = id;
-      for (const [name, tensor] of Object.entries(output)) {
-        if (name.startsWith('present_')) inputs['past_' + name.slice(8)] = tensor;
+    // Reuse the encoder and the prefix cache. Keep at most one character
+    // fork and one structural fork. Rerunning the suffix lets the model
+    // carry a changed variable through the rest of the expression.
+    const forks = new Map();
+    const endings = [];
+    async function follow({ state, pieces, previous, loss, worst }, main) {
+      let ending;
+      const limit = main ? 512 : Math.min(160, pieces.length + 96);
+      for (let i = pieces.length; i < limit; i++) {
+        state.ids = new ort.Tensor('int64', BigInt64Array.of(BigInt(previous)), [1, 1]);
+        const output = await decoder.run(state);
+        const logits = output.logits.data;
+        const { id, stepLoss } = greedy(logits);
+        if (id === 2) {
+          // Only omit a short trailing annotation on a completed path.
+          if (ending && i + 1 - ending.tokenCount <= 5) {
+            const tail = pieces.slice(ending.tokenCount - 1).join('');
+            if (/^[_^](?:\{(?:\\[a-zA-Z]+|\w{1,3})\}|\\[a-zA-Z]+|\w)$/.test(tail)) endings.push(ending);
+          }
+          return { latex: decodePen(pieces), loss: loss + stepLoss,
+            worst: Math.max(worst, stepLoss), tokenCount: i + 1 };
+        }
+        if (id < 4 || !tokens[id]) return { latex: '' };
+        for (const [name, tensor] of Object.entries(output)) {
+          if (name.startsWith('present_')) state['past_' + name.slice(8)] = tensor;
+        }
+        if (review && i < 96) {
+          let next = 0;
+          for (let j = 0; j < logits.length; j++) {
+            if (j !== id && logits[j] > logits[next]) next = j;
+          }
+          const gap = logits[id] - logits[next];
+          const from = tokens[id], to = tokens[next];
+          if (next === 2 && gap < Math.log(4) && i && (from === '^' || from === '_')) {
+            ending = { latex: decodePen(pieces), loss: loss + stepLoss + gap,
+              worst: Math.max(worst, stepLoss + gap), tokenCount: i + 1, reason: '끝 첨자 제외' };
+          } else if (main && next >= 5 && id >= 5) {
+            const glyph = /^[a-zA-Z0-9]$/.test(from) && /^[a-zA-Z0-9]$/.test(to);
+            const category = glyph ? 'glyph' : 'structure';
+            const sameLetter = glyph && from.toLowerCase() === to.toLowerCase();
+            const brace = from === '}' || to === '}';
+            const threshold = sameLetter ? 7 : brace ? 4 : 2.5;
+            if (gap < threshold && gap < (forks.get(category)?.gap ?? Infinity)) {
+              forks.set(category, {
+                state: { ...state }, pieces: [...pieces, to], previous: next, from, to, gap,
+                loss: loss + stepLoss + gap, worst: Math.max(worst, stepLoss + gap),
+                reason: sameLetter ? '대소문자' : glyph ? '문자·숫자' : brace ? '묶음 범위' : '수식 구조'
+              });
+            }
+          }
+        }
+        loss += stepLoss;
+        worst = Math.max(worst, stepLoss);
+        pieces.push(tokens[id]);
+        previous = id;
+      }
+      return { latex: '' };
+    }
+    const best = await follow({ state: inputs, pieces: [], previous: 1, loss: 0, worst: 0 }, true);
+    if (!best.latex || !review || best.tokenCount > 96) return best;
+    const choices = [];
+    for (const fork of [...forks.values()].sort((a, b) => a.gap - b.gap)) {
+      const { reason, from, to, gap } = fork;
+      try {
+        const alternative = await follow(fork, false);
+        if (alternative.latex) choices.push({ ...alternative, reason, from, to, gap });
+      } catch {
+        // Optional decoding must not invalidate a completed reading.
+        break;
       }
     }
-    return { latex: '' };
+    best.choices = choices.concat(endings);
+    return best;
   }
 
   async function recognize(pixels, { ort, encoder, decoder, next, tokens }) {
@@ -241,7 +297,7 @@ function readFormula(pixels, signal, onStatus) {
     const worker = formulaEngine;
     const timeout = setTimeout(() => finish({ error: '인식 시간이 초과되었습니다. 다시 시도하세요.' }), 120000);
     const cancel = () => finish({ error: '인식을 취소했습니다.' });
-    function finish({ error, latex, loss, worst, tokenCount }) {
+    function finish({ error, latex, loss, worst, tokenCount, choices }) {
       clearTimeout(timeout);
       signal.removeEventListener('abort', cancel);
       worker.onmessage = worker.onerror = null;
@@ -250,7 +306,7 @@ function readFormula(pixels, signal, onStatus) {
         reject(new Error(error));
       } else {
         idleTimer = setTimeout(stopFormulaEngine, 60000);
-        resolve({ latex, loss, worst, tokenCount });
+        resolve({ latex, loss, worst, tokenCount, choices });
       }
     }
     signal.addEventListener('abort', cancel, { once: true });

@@ -89,6 +89,7 @@ function prepareFormulaImage(image, { crop, forcePhoto = false, precise = false 
   ctx.drawImage(image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
   const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
   const pen = precise && handwritingPixels(canvas, frame, forcePhoto);
+  if (pen && !forcePhoto) pen.review = true;
   const tryContrast = pen && forcePhoto && frame.height < 32;
   const photo = prepareFormulaPhoto(frame, forcePhoto && !pen);
   const cleanedPen = tryContrast ? () => boostSmallHandwriting(frame, 1.75) :
@@ -99,7 +100,12 @@ function prepareFormulaImage(image, { crop, forcePhoto = false, precise = false 
   };
   if (photo) {
     const prepared = prepareFormulaFrame(photo.canvas, photo.frame);
-    return { ...prepared, photo: true, forcePhoto, angle: photo.angle, original, pen, cleanedPen };
+    const colorPen = pen?.review ? () => unruleHandwriting(frame) : null;
+    const tinyPen = pen?.review && frame.height < 32;
+    const retryPen = pen?.review && (contrast => tinyPen
+      ? boostSmallHandwriting(frame, contrast) : handwritingPixels(canvas, frame, true));
+    return { ...prepared, photo: true, forcePhoto, angle: photo.angle, original, pen, cleanedPen,
+      colorPen, tinyPen, retryPen };
   }
   return { ...original(), pen, forcePhoto, cleanedPen };
 }

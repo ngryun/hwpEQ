@@ -436,6 +436,76 @@ dialog .plain { width: 34px; }
 .instructions p { color: #625765; margin-top: 6px; }
 .instructions code { color: #a12756; }
 
+/* Keep the handwriting in view while comparing a long list of readings. */
+#review-formulas { background: #fff5f7; border-color: #f4ccd7; color: #ac2651; }
+#review-dialog[open] {
+  width: min(94%, 740px);
+  max-height: 92dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  overscroll-behavior: contain;
+}
+#review-source {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: min(25dvh, 210px);
+  object-fit: contain;
+  background: #f7f2f4;
+}
+#review-help {
+  padding: 12px var(--inset) 4px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+#review-choices {
+  padding: 8px var(--inset) 18px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.review-choice {
+  display: block;
+  width: 100%;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  text-align: left;
+}
+.review-choice + .review-choice { margin-top: 8px; }
+.review-choice:hover { border-color: #ed97b2; background: #fffafb; }
+.review-choice[aria-current="true"] { border-color: #df6b8f; background: #fff5f7; }
+.review-caption {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  white-space: normal;
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 12px;
+}
+.review-caption strong { margin-left: auto; color: #aa214e; }
+.review-math {
+  display: block;
+  position: relative;
+  overflow: auto;
+  padding: 5px 0;
+  text-align: center;
+  font-size: 17px;
+}
+.review-math .katex-display { margin: 0; width: max-content; min-width: 100%; }
+.review-math code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+@media (max-width: 560px) {
+  .review-choice { padding: 9px 10px; }
+  .review-math { font-size: 15px; }
+}
+@media (max-height: 370px) {
+  #review-source { max-height: 18dvh; }
+  #review-choices { min-height: 90px; }
+}
+
 /* The interactive surface matches the visible part of the photo exactly. */
 #crop-dialog {
   --crop-height: clamp(160px, 100dvh - 270px, 62dvh);

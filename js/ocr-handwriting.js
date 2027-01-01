@@ -50,15 +50,32 @@ function handwritingBounds(frame) {
 // background removal may erase it. Stretch contrast across the whole line
 // on the explicit second attempt, ignoring isolated black and white specks.
 function boostSmallHandwriting(frame, contrast) {
-  const { width, height } = frame;
-  const gray = handwritingGray(frame), bins = new Uint32Array(256);
+  return stretchHandwriting(frame, handwritingGray(frame), contrast, .97);
+}
+
+// Suppress blue-green ruling relative to neutral ink. Only use this for
+// a second opinion on a disputed digit, never as the original image.
+function unruleHandwriting(frame) {
+  const { data, width, height } = frame;
+  const gray = new Uint8ClampedArray(width * height);
+  let colored = 0;
+  for (let i = 0; i < gray.length; i++) {
+    const p = i * 4, r = data[p], g = data[p+1], b = data[p+2];
+    if (Math.max(g, b) - r > 12) colored++;
+    gray[i] = g + b - r;
+  }
+  return colored > gray.length * .02 ? stretchHandwriting(frame, gray, 1, .88) : null;
+}
+
+function stretchHandwriting({ width, height }, gray, contrast, paper) {
+  const bins = new Uint32Array(256);
   for (const value of gray) bins[value]++;
   function quantile(q) {
     let sum = 0;
     for (let i = 0; i < bins.length; i++) if ((sum += bins[i]) > gray.length * q) return i;
     return 255;
   }
-  const lo = quantile(.005), range = Math.max(30, quantile(.97) - lo);
+  const lo = quantile(.005), range = Math.max(30, quantile(paper) - lo);
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
