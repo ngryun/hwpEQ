@@ -66,9 +66,9 @@ function formulaWorker() {
     finally { db?.close(); }
   }
 
-  let sessions, penSessions, engine;
-  async function load(handwritten) {
-    const resources = handwritten ? penFiles : files;
+  let sessions, penSessions, engine, pageModels;
+  async function load(handwritten, page = false) {
+    const resources = page ? [] : handwritten ? penFiles : files;
     const bytes = await loadFiles(engine ? resources : [...runtimeFiles, ...resources]);
     const [module, glue, wasm] = engine ? [] : bytes.splice(0, runtimeFiles.length);
     const [tokenizer, enc, dec, step] = bytes;
@@ -93,6 +93,11 @@ function formulaWorker() {
         engine.env.wasm.wasmPaths = { mjs: loader, wasm: binary };
       }
       const ort = engine;
+      if (page) {
+        pageModels = createPageModels(ort, loadFiles);
+        // ORT resolves the WASM loader only when the first session starts.
+        return await pageModels(page);
+      }
       const create = bytes => ort.InferenceSession.create(new Uint8Array(bytes), { executionProviders: ['wasm'] });
       const encoder = await create(enc);
       const decoder = await create(dec);
@@ -267,6 +272,10 @@ function formulaWorker() {
 
   self.onmessage = async ({ data }) => {
     try {
+      if (data.page) {
+        postMessage({ page: await (pageModels ? pageModels(data) : load(false, data)) });
+        return;
+      }
       if (data.gray) {
         penSessions ??= await load(true);
         postMessage({ status: '필기 모양과 수식 구조를 확인하고 있습니다…' });
@@ -298,7 +307,8 @@ function readFormula(pixels, signal, onStatus) {
   return new Promise((resolve, reject) => {
     clearTimeout(idleTimer);
     if (!formulaEngine) {
-      workerURL = URL.createObjectURL(new Blob(['(', formulaWorker.toString(), ')()'], { type: 'text/javascript' }));
+      const pageCode = typeof createPageModels === 'function' ? createPageModels.toString() : '';
+      workerURL = URL.createObjectURL(new Blob([pageCode, '\n(', formulaWorker.toString(), ')()'], { type: 'text/javascript' }));
       try { formulaEngine = new Worker(workerURL); }
       catch (error) {
         stopFormulaEngine();
@@ -308,7 +318,7 @@ function readFormula(pixels, signal, onStatus) {
     const worker = formulaEngine;
     const timeout = setTimeout(() => finish({ error: '인식 시간이 초과되었습니다. 다시 시도하세요.' }), 120000);
     const cancel = () => finish({ error: '인식을 취소했습니다.' });
-    function finish({ error, latex, loss, worst, tokenCount, choices }) {
+    function finish({ error, latex, loss, worst, tokenCount, choices, page }) {
       clearTimeout(timeout);
       signal.removeEventListener('abort', cancel);
       worker.onmessage = worker.onerror = null;
@@ -317,13 +327,13 @@ function readFormula(pixels, signal, onStatus) {
         reject(new Error(error));
       } else {
         idleTimer = setTimeout(stopFormulaEngine, 60000);
-        resolve({ latex, loss, worst, tokenCount, choices });
+        resolve(page ?? { latex, loss, worst, tokenCount, choices });
       }
     }
     signal.addEventListener('abort', cancel, { once: true });
     worker.onerror = () => finish({ error: '이 브라우저에서는 이미지 인식을 시작할 수 없습니다.' });
     worker.onmessage = ({ data }) => data.status ? onStatus(data.status) : finish(data);
-    worker.postMessage(pixels, [(pixels.gray || pixels).buffer]);
+    worker.postMessage(pixels, [(pixels.pixels || pixels.gray || pixels).buffer]);
   });
 }
 

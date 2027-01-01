@@ -150,8 +150,17 @@
     window.teacherDesk.open('sheet');
   }
 
-  window.insertWorksheetText = text => {
+  window.insertWorksheetText = (text, diagrams = []) => {
     showMixed();
+    if (diagrams.length) {
+      text = text.replace(/\[\[보기 그림 (\d+)\]\]/g, (token, n) => {
+        const diagram = diagrams[n - 1];
+        if (!diagram) return token;
+        const id = graphs.size + 1;
+        graphs.set(id, diagram);
+        return '[[그래프 ' + id + ']]';
+      });
+    }
     append(text);
   };
   window.insertWorksheetGraph = graph => {

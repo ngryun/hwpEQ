@@ -1,11 +1,17 @@
 // Store the selection and zoom window in original-image coordinates (0..1).
 // Zoom changes the preview only. OCR always samples the original photo.
-function openFormulaCrop(imageElement, onCrop, initial = null) {
+function openFormulaCrop(imageElement, onCrop, initial = null, worksheet = false) {
   const get = name => document.getElementById('crop-' + name);
   const dialog = get('dialog'), stage = get('stage'), photo = get('source');
   const box = get('box'), apply = get('apply'), zoom = get('zoom');
   const width = imageElement.naturalWidth, height = imageElement.naturalHeight;
   if (!width || !height || dialog.open) return;
+  const title = get('title'), help = get('help');
+  const originalTitle = title.textContent, originalHelp = help.textContent;
+  if (worksheet) {
+    title.textContent = '시험지 영역 선택';
+    help.textContent = '문항 번호부터 마지막 보기까지 드래그하세요. 옆 문항과 책상은 빼 주세요.';
+  }
 
   const full = { x: 0, y: 0, width: 1, height: 1 };
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -121,6 +127,8 @@ function openFormulaCrop(imageElement, onCrop, initial = null) {
   listen(dialog, 'close', () => {
     events.abort();
     photo.removeAttribute('src');
+    title.textContent = originalTitle;
+    help.textContent = originalHelp;
   });
 
   photo.src = imageElement.src;
