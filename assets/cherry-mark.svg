@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+  <defs>
+    <path id="p" d="M20 17C15 14 10.7 7 16.5 1.2L20 4l3.5-2.8C29.3 7 25 14 20 17Z"/>
+  </defs>
+  <g fill="#d75d79" transform="rotate(-10 20 20)">
+    <use href="#p"/>
+    <use href="#p" transform="rotate(72 20 20)"/>
+    <use href="#p" transform="rotate(144 20 20)"/>
+    <use href="#p" transform="rotate(216 20 20)"/>
+    <use href="#p" transform="rotate(288 20 20)"/>
+  </g>
+  <circle cx="20" cy="20" r="2.2" fill="#993b50"/>
+</svg>

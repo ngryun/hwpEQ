@@ -42,6 +42,10 @@ test("the pen input is a bounded single plane padded to multiples of 16", () => 
   assert.equal(input.gray.length, input.width * input.height);
   assert.equal(input.gray[0], 1);
   assert.equal(handwritingPixels({}, paper(200, 60)), null);
+  const enlarged = handwritingPixels({}, image, { area: 120000 });
+  assert.ok(enlarged.width > input.width && enlarged.height > input.height);
+  assert.equal(enlarged.width % 16, 0);
+  assert.ok(enlarged.width <= 1600);
 });
 
 function penRead(results, extra = {}) {
@@ -176,4 +180,57 @@ test("a very uncertain high-contrast read can fall back to milder contrast on ti
   }, { tinyPen: true, retryPen: contrast => contrast });
   assert.equal((await task).latex, "a-6");
   assert.deepEqual(calls, ["paper", "corrected", 1.75, 1.5]);
+});
+
+test("a neutral molecule is never rewritten as a digit by a contrast retry", async () => {
+  const latex = "Sn + O_{2} = SnO_{2}\\downarrow";
+  const mistaken = "5n + O_{2} = 5nO_{2}\\downarrow";
+  const { task, calls } = penRead({ paper: { latex: mistaken } }, {
+    cleanedPen: null, forcePhoto: true, priorReading: { valid: true, precise: true, photo: true, latex }
+  });
+  const result = await task;
+  assert.equal(result.latex, latex);
+  assert.equal(result.alternative.latex, mistaken);
+  assert.deepEqual(calls, ["paper"]);
+});
+
+test("a balanced element reading survives a contradictory second image", async () => {
+  const latex = "Sn + O_{2} = SnO_{2}\\downarrow";
+  const mistaken = "5n + O_{2} = 5nO_{2}\\downarrow";
+  const { task } = penRead({
+    paper: { latex, worst: .8, choices: [{ from: "S", to: "5", latex: mistaken, worst: 1.2 }] },
+    corrected: { latex: mistaken, worst: 1.1 }, retry: { latex: mistaken, worst: .6 }
+  }, { tinyPen: true, retryPen: () => "retry" });
+  assert.equal((await task).latex, latex);
+  const detail = penRead({ paper: { latex: mistaken, worst: .7 }, large: { latex } },
+    { cleanedPen: null, detailPen: unrule => unrule ? "invalid" : "large" });
+  assert.equal((await detail.task).latex, latex);
+});
+
+test("detail verification accepts whole readings with only subscript and radical digit changes", async () => {
+  const original = "a_{b}\\sqrt{9}";
+  const correct = "a_{0}\\sqrt{8}";
+  const inspect = large => penRead({ paper: { latex: original, worst: .8 }, large },
+    { cleanedPen: null, detailPen: unrule => unrule ? "large" : "invalid" });
+  const result = await inspect({ latex: correct, worst: .32 }).task;
+  assert.equal(result.latex, correct);
+  assert.equal(result.alternative.latex, original);
+  for (const latex of ["a_{0}+\\sqrt{8}", "a\\sqrt{8}", "b_{0}\\sqrt{8}", "a_{0}\\sqrt{8x}", "a_{0}\\sqrt{?}"]) {
+    assert.equal((await inspect({ latex, worst: .1 }).task).latex, original);
+  }
+  assert.equal((await inspect(new Error("failed")).task).latex, original);
+  const aborted = inspect(controller => { controller.abort(); return { latex: correct }; });
+  await assert.rejects(aborted.task, { name: "AbortError" });
+  assert.deepEqual(aborted.calls, ["paper", "large"]);
+});
+
+test("uncertain details are compared at no more than two extra sizes", async () => {
+  const first = "x_{1}\\sqrt{6}", second = "x_{1}\\sqrt{8}";
+  const { task, calls } = penRead({
+    paper: { latex: first, worst: .85 },
+    120000: { latex: second, worst: 1.2 },
+    96000: { latex: second, worst: .7 }
+  }, { cleanedPen: null, detailPen: (_, area) => area });
+  assert.equal((await task).latex, second);
+  assert.deepEqual(calls, ["paper", 120000, 96000]);
 });

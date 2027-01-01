@@ -14,7 +14,7 @@ const recognizePen = vm.runInNewContext(
 // Each prefix maps to the next token and an optional runner-up. Store the
 // prefix in the fake attention cache so a bad cache restore changes the path.
 async function read(paths, review) {
-  const tokens = ["<pad>", "", "<eos>", "<unk>", "<sp>", ..."xy1+^{}2"];
+  const tokens = ["<pad>", "", "<eos>", "<unk>", "<sp>", ..."xy1+^{}25Sn", "\\uparrow"];
   const calls = [];
   let encodes = 0;
   class Tensor {
@@ -26,10 +26,10 @@ async function read(paths, review) {
       const prefix = (past_k0.prefix || "") + tokens[Number(ids.data[0])];
       calls.push(prefix);
       if (!paths[prefix]) throw new Error("No decoder output for " + prefix);
-      const [first, second] = paths[prefix];
+      const [first, second, gap = .5] = paths[prefix];
       const data = new Float32Array(tokens.length).fill(-30);
       data[tokens.indexOf(first)] = 0;
-      if (second) data[tokens.indexOf(second)] = -.5;
+      if (second) data[tokens.indexOf(second)] = -gap;
       return { logits: { data }, present_k0: { prefix } };
     }
   };
@@ -67,6 +67,18 @@ test("failure on an optional suffix preserves the completed reading", async () =
   assert.equal(calls.at(-1), "1y");
   assert.equal(best.latex, "1x+x");
   assert.equal(best.choices.length, 0);
+});
+
+test("a possible leading element can compete in a reaction but not ordinary algebra", async () => {
+  const paths = {
+    "": ["5", "S", 4], "5": ["n"], "5n": ["\\uparrow"], "5n\\uparrow": ["<eos>"],
+    S: ["n"], Sn: ["\\uparrow"], "Sn\\uparrow": ["<eos>"]
+  };
+  const { best } = await read(paths, true);
+  assert.equal(best.latex, "5n\\uparrow");
+  assert.equal(best.choices[0].latex, "Sn\\uparrow");
+  const algebra = await read({ ...paths, "5n": ["<eos>"] }, true);
+  assert.deepEqual(algebra.calls, ["", "5", "5n"]);
 });
 
 test("a competing end token can omit a short trailing annotation but not a following term", async () => {

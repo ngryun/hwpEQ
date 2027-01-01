@@ -355,6 +355,7 @@ async function recognizeImage(file, { crop = null, forcePhoto = false } = {}) {
     // Let the user isolate one line even while the first model is loading.
     cropBtn.hidden = false;
     const prepared = prepareFormulaImage(imageSource, { crop, forcePhoto, precise: preciseOCR.checked });
+    if (previous?.precise) prepared.priorReading = previous;
     imageStatus.textContent = prepared.pen ? '손글씨 정밀 인식 준비 중… 처음에는 실행 도구와 모델을 받습니다.' :
       '수식 인식 도구 준비 중… 처음에는 약 53MB를 받습니다.';
     const best = await recognizePreparedFormula(prepared, job.signal, status => {

@@ -165,24 +165,14 @@ async function recognizePreparedFormula(prepared, signal, status, read, katex) {
   return prepared.pen ? { ...result, fallback: true } : result;
 }
 
-// A digit followed by an unpaired lowercase letter can be a two-letter
-// element symbol. Require the same substitution on both sides, a reaction
-// marker and otherwise identical molecules. Never generate new symbols.
-function consistentReaction(original, candidate) {
-  const { from, to } = candidate;
-  if (!/^\d$/.test(from) || !/^[A-Z]$/.test(to)) return false;
-  const text = original.replace(/\s/g, '');
-  if (!/\\(?:uparrow|downarrow|rightarrow)/.test(text) || !/_\{\d+\}/.test(text)) return false;
-  const sides = text.split(/=|\\rightarrow/);
-  if (sides.length !== 2) return false;
-  const symbol = sides[0].match(new RegExp('(?:^|\\+)(' + from + '[a-z])'))?.[1];
-  if (!symbol || !new RegExp('(?:^|\\+)' + symbol).test(sides[1])) return false;
-  const corrected = sides.map(side => side.split('+').map(term =>
-    term.startsWith(symbol) ? to + term.slice(1) : term));
-  const molecule = /^\d*(?:[A-Z][a-z]?(?:_\{\d+\})?)+(?:\\(?:up|down)arrow)?$/;
-  return corrected.flat().every(term => molecule.test(term)) &&
-    corrected.map(side => side.join('+')).join(text.includes('=') ? '=' : '\\rightarrow') ===
-      candidate.latex.replace(/\s/g, '');
+// Compare complete readings. Allow a small digit inside a root or a simple
+// subscript to differ, keeping all other symbols and group boundaries fixed.
+function smallMarkChanges(a, b) {
+  const marks = /_\{[a-zA-Z0-9]\}|\\sqrt\{\d\}/g;
+  const shape = text => text.replace(marks, token => token.slice(0, -2) + '\0}');
+  if (shape(a) !== shape(b)) return Infinity;
+  const right = b.match(marks) || [];
+  return (a.match(marks) || []).filter((token, i) => token !== right[i]).length;
 }
 
 // Keep a natural aspect ratio and the original paper for this model. Its
@@ -203,25 +193,72 @@ async function recognizeHandwriting(prepared, signal, status, read, katex) {
   const previous = await compareHandwriting(first, prepared, signal, status, readVariant, katex);
   const choices = (raw.choices || []).map(({ reason, from, to, gap, ...reading }) =>
     ({ ...evaluate(reading), reason, from, to, gap })).filter(c => c.valid && !c.mismatch);
-  if (!choices.length) return previous;
-
   // A second decoder path alone is insufficient to replace the first.
   // Require either consistent notation or agreement with a separate image.
   let best = previous;
-  if (previous.latex === first.latex && !previous.mismatch) {
+  const prior = prepared.forcePhoto && prepared.priorReading;
+  if (prior?.valid && isBalancedReaction(prior.latex) && !isBalancedReaction(previous.latex)) {
+    // Same crop and untouched draft. Keep the balanced reading selected,
+    // but let the user compare the new one in the review dialog.
+    best = { ...prior, reason: '보정 전 · 원자 수 일치' };
+  } else if (first.valid && previous.latex === first.latex && !previous.mismatch) {
     try {
       best = await verifyHandwriting(previous, choices, prepared, readVariant, status);
     } catch {
       signal.throwIfAborted();
     }
   }
+  if (best === previous && !choices.length) return previous;
   const candidates = [previous, ...choices, previous.alternative].filter(c => c?.valid && c.latex !== best.latex);
   return { ...best, candidates, alternative: candidates[0] };
 }
 
+// A second size is useful only when the enlarged result is itself
+// uncertain. Back off if strokes have broken up, otherwise zoom in slightly.
+// Never splice individual marks together from different readings.
+async function checkSmallMarks(first, choices, prepared, read, reaction) {
+  let area = 120000;
+  for (let pass = 0; pass < 2; pass++) {
+    const pixels = prepared.detailPen(!reaction, area);
+    if (!pixels) break;
+    const detail = { ...await read(pixels), reason: '확대 판독' };
+    if (!detail.valid || detail.mismatch) break;
+    if (detail.latex === first.latex) return { ...first, reason: '원본·확대 판독 일치' };
+    const supported = choices.some(c => c.latex === detail.latex);
+    if (!supported) choices.push(detail);
+    if (reaction) {
+      return consistentReaction(first.latex, detail)
+        ? { ...detail, reason: '확대 판독 · 원소 기호' } : first;
+    }
+    const changes = smallMarkChanges(first.latex, detail.latex);
+    if (changes <= 2 && detail.worst < Math.min(.5, first.worst)) return detail;
+    if (changes === 1 && supported && detail.worst < 1 && first.worst > .5) return detail;
+    if (detail.worst < .5) break;
+    area = detail.worst > 1 ? 96000 : 132000;
+  }
+  return first;
+}
+
 async function verifyHandwriting(first, choices, prepared, read, status) {
-  const reaction = choices.find(c => consistentReaction(first.latex, c));
-  if (reaction) return { ...reaction, reason: '원소 기호' };
+  const reactionSign = /\\(?:up|down|right)arrow\b/.test(first.latex);
+  if (reactionSign) {
+    // Do not let a contrast pass turn an element back into a coefficient.
+    if (isBalancedReaction(first.latex)) return first;
+    const reaction = choices.find(c => consistentReaction(first.latex, c));
+    if (reaction) return { ...reaction, reason: '원소 기호·원자 수 대조' };
+  }
+
+  // Recheck crowded letters on the original crop even on manual retry.
+  // Contrast enhancement can merge adjacent strokes.
+  const radical = /\\sqrt\{/.test(first.latex);
+  const inspect = prepared.detailPen && first.latex.includes('_') && first.tokenCount <= 96 &&
+    (first.worst >= .3 || prepared.forcePhoto) && (reactionSign || radical);
+  if (inspect) {
+    status(reactionSign ? '원소 기호와 양변의 원자 수를 확인하고 있습니다…' :
+      '원본을 확대해 아래첨자와 근호 안의 숫자를 다시 읽고 있습니다…');
+    return checkSmallMarks(first, choices, prepared, read, reactionSign);
+  }
+  if (!choices.length || reactionSign) return first;
 
   const digit = choices.find(c => c.gap < Math.LN2 && /^\d$/.test(c.from) && /^\d$/.test(c.to));
   const color = digit && prepared.colorPen?.();

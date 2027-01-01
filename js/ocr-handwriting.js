@@ -55,7 +55,7 @@ function boostSmallHandwriting(frame, contrast) {
 
 // Suppress blue-green ruling relative to neutral ink. Only use this for
 // a second opinion on a disputed digit, never as the original image.
-function unruleHandwriting(frame) {
+function unruleHandwriting(frame, area) {
   const { data, width, height } = frame;
   const gray = new Uint8ClampedArray(width * height);
   let colored = 0;
@@ -64,10 +64,10 @@ function unruleHandwriting(frame) {
     if (Math.max(g, b) - r > 12) colored++;
     gray[i] = g + b - r;
   }
-  return colored > gray.length * .02 ? stretchHandwriting(frame, gray, 1, .88) : null;
+  return colored > gray.length * .02 ? stretchHandwriting(frame, gray, 1, .88, area) : null;
 }
 
-function stretchHandwriting({ width, height }, gray, contrast, paper) {
+function stretchHandwriting({ width, height }, gray, contrast, paper, area) {
   const bins = new Uint32Array(256);
   for (const value of gray) bins[value]++;
   function quantile(q) {
@@ -88,10 +88,10 @@ function stretchHandwriting({ width, height }, gray, contrast, paper) {
     image.data[p+3] = 255;
   }
   ctx.putImageData(image, 0, 0);
-  return handwritingPixels(canvas, image);
+  return handwritingPixels(canvas, image, { area });
 }
 
-function handwritingPixels(canvas, frame, retry = false) {
+function handwritingPixels(canvas, frame, { retry = false, area = 80000 } = {}) {
   if (retry && frame.height < 32) return boostSmallHandwriting(frame, 1.5);
   const box = handwritingBounds(frame);
   if (!box) return null;
@@ -100,9 +100,11 @@ function handwritingPixels(canvas, frame, retry = false) {
   // without inventing any new marks or re-cropping the original.
   const pad = retry ? Math.round(Math.min(box.width, box.height) / 8) : 0;
   const width = box.width + 2 * pad, height = box.height + 2 * pad;
-  // Bound both dimensions, including the case of a tall, narrow selection.
+  // Give small subscripts and adjacent letters more samples on verification.
+  // Keep the same aspect ratio and long-edge limit on both passes.
+  const maxZoom = area > 80000 ? 5 : 3;
   const scale = Math.min(1600 / Math.max(width, height),
-    Math.max(32 / height, Math.min(3, Math.sqrt(80000 / (width * height)))));
+    Math.max(32 / height, Math.min(maxZoom, Math.sqrt(area / (width * height)))));
   const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
   const output = document.createElement('canvas');
   output.width = Math.ceil(w / 16) * 16;

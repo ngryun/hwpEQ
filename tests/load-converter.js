@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const SCRIPTS = ["tokenizer", "mappings", "parser-utils", "hwp-parser", "latex-parser", "converter", "ocr-math", "formula-ocr"];
+const SCRIPTS = ["tokenizer", "mappings", "parser-utils", "hwp-parser", "latex-parser", "converter", "ocr-reaction", "ocr-math", "formula-ocr"];
 
 const context = vm.createContext({});
 for (const name of SCRIPTS) {

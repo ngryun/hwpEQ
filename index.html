@@ -3,10 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="theme-color" content="#fff7f6">
+<meta name="theme-color" content="#f8f3ee">
 <meta name="author" content="강원 고성교육지원청 장학사 남궁연">
 <title>HWP 수식 변환기</title>
-<link rel="icon" href="assets/blossom.svg">
+<link rel="icon" href="assets/cherry-mark.svg">
 <style id="katex-style"></style>
 <script defer src="vendor/katex/katex-style.js"></script>
 <link rel="stylesheet" href="css/style.css">
@@ -23,11 +23,14 @@
 <script defer src="js/ocr-photo.js"></script>
 <script defer src="js/ocr-handwriting.js"></script>
 <script defer src="js/ocr-image.js"></script>
+<script defer src="js/ocr-reaction.js"></script>
 <script defer src="js/ocr-math.js"></script>
 <script defer src="js/formula-ocr.js"></script>
 <script defer src="js/ocr-crop.js"></script>
 <script defer src="js/ocr-review.js"></script>
 <script defer src="js/app.js"></script>
+<script defer src="vendor/three/three.min.js"></script>
+<script defer src="js/petals.js"></script>
 </head>
 <body>
 <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute">
@@ -42,109 +45,121 @@
     <g id="i-camera"><path d="M4 6h3l2-3h6l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/></g>
     <g id="i-crop"><path d="M6 2v16h16M2 6h16v16"/></g>
     <g id="i-download"><path d="M12 3v12m5-5-5 5-5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></g>
-    <g id="i-code"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></g>
-    <g id="i-file"><path d="M14 2.5H6a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-11zM14 3v6h5M8 13h8m-8 4h5"/></g>
     <g id="i-cloud"><path d="M7.5 18.5H7A5.5 5.5 0 0 1 5.6 7.7a7 7 0 0 1 13.3 1.8A4.6 4.6 0 0 1 18 18.6h-1.5"/><path d="m8.5 13.7 2.4 2.4 4.7-5.1"/></g>
     <g id="i-eye"><path d="M1.7 12S5.3 4.7 12 4.7 22.3 12 22.3 12 18.7 19.3 12 19.3 1.7 12 1.7 12Z"/><circle cx="12" cy="12" r="3.2"/></g>
     <g id="i-help"><circle cx="12" cy="12" r="9.5"/><path d="M9.3 9a2.8 2.8 0 1 1 4.2 2.5A2.6 2.6 0 0 0 12 14m0 3h.01"/></g>
     <g id="i-book"><path d="M12 6Q7.5 3 2 4.5v14Q7.5 17 12 20q4.5-3 10-1.5v-14Q16.5 3 12 6v14"/></g>
     <g id="i-plus"><path d="M5 12h14M12 5v14"/></g>
     <g id="i-minus"><path d="M5 12h14"/></g>
+    <g id="i-code"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></g>
+    <g id="i-page"><path d="M14 3H6q-1 0-1 1v16q0 1 1 1h12q1 0 1-1V8Zm0 0v5h5M9 12h6m-6 4h4"/></g>
+    <g id="i-wind"><path d="M3 8h8a3 3 0 1 0-3-3m-6 7h17a3 3 0 1 0-3-3M5 16h8a3 3 0 1 1-3 3"/></g>
     <g id="i-close"><path d="m6 6 12 12M6 18 18 6"/></g>
   </defs>
 </svg>
 
-<div class="branches" aria-hidden="true"></div>
-<div class="petals" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-
+<div class="garden" aria-hidden="true"><canvas id="petals"></canvas></div>
 <main class="app">
   <header class="header">
-    <h1><img src="assets/blossom.svg" width="50" height="50" alt="">HWP 수식 변환기</h1>
-    <p>LaTeX와 한글(HWP) 수식을 실시간으로 변환하세요</p>
+    <h1>HWP 수식 변환기</h1>
+    <div class="flourish"><img src="assets/cherry-mark.svg" width="20" height="20" alt=""></div>
+    <div class="header-tools">
+      <button class="plain" id="toggle-petals" aria-label="꽃잎 날리기" aria-pressed="false" hidden>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-wind"/></svg>
+        <span>꽃비</span>
+        <svg class="motion-state" aria-hidden="true" viewBox="0 0 16 16"><path d="M5 3v10M11 3v10"/><path d="M4 2v12l9-6Z"/></svg>
+      </button>
+      <button class="plain" id="show-help" aria-label="사용법" aria-haspopup="dialog">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-help"/></svg><span>사용법</span>
+      </button>
+    </div>
   </header>
 
-  <div class="toolbar">
-    <div class="mode-toggle" role="group" aria-label="변환 방향">
-      <button class="mode-btn active" data-mode="latex2hwp" aria-label="LaTeX에서 HWP로 변환" aria-pressed="true">LaTeX <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-arrow"/></svg> HWP</button>
-      <button class="mode-btn" data-mode="hwp2latex" aria-label="HWP에서 LaTeX로 변환" aria-pressed="false">HWP <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-arrow"/></svg> LaTeX</button>
-    </div>
-    <p class="save-info" title="입력한 수식은 변환 방향별로 이 브라우저에 자동 저장됩니다.">
-      <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-cloud"/></svg>
-      <span id="draft-status" role="status">자동 저장</span>
-    </p>
-    <button class="plain" id="show-help" aria-haspopup="dialog">
-      <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-help"/></svg>사용법
-    </button>
-  </div>
-
-  <div class="image-result" id="image-result" hidden>
-    <img id="image-source" alt="인식할 수식 원본">
-    <canvas id="crop-preview" role="img" aria-label="선택한 수식 원본" hidden></canvas>
-    <div class="image-feedback">
-      <div role="status">
-        <strong id="image-label"></strong>
-        <p id="image-status"></p>
+  <div class="workspace">
+    <div class="toolbar">
+      <div class="mode-toggle" role="group" aria-label="변환 방향">
+        <button class="mode-btn active" data-mode="latex2hwp" aria-label="LaTeX에서 HWP로 변환" aria-pressed="true">LaTeX <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-arrow"/></svg> HWP</button>
+        <button class="mode-btn" data-mode="hwp2latex" aria-label="HWP에서 LaTeX로 변환" aria-pressed="false">HWP <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-arrow"/></svg> LaTeX</button>
       </div>
-      <div class="image-actions">
-        <button class="btn" id="crop-image" aria-haspopup="dialog" hidden>
-          <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-crop"/></svg>영역 선택
-        </button>
-        <button class="btn" id="retry-photo" hidden>손글씨 보정</button>
-        <button class="btn" id="other-formula" hidden>다른 결과 보기</button>
-        <button class="btn" id="review-formulas" aria-haspopup="dialog" aria-controls="review-dialog" hidden>
-          <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-eye"/></svg>후보 비교
-        </button>
-      </div>
-    </div>
-    <button class="plain" id="close-image" aria-label="원본 닫기">
-      <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg>
-    </button>
-  </div>
-
-  <div class="converter">
-    <section class="panel" id="input-panel">
-      <div class="panel-header">
-        <label class="panel-label" id="input-label" for="input-area"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-code"/></svg><span id="input-title">LaTeX 입력</span></label>
-        <button class="plain" id="undo-input" title="이전 수식 복원" aria-label="이전 수식 복원" hidden>
-          <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-undo"/></svg>
-        </button>
-        <button class="plain" id="clear-input" title="입력 지우기" disabled>
-          <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-clear"/></svg>지우기
-        </button>
-        <button class="btn" id="copy-input" aria-label="입력 수식 복사" disabled>
-          <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-copy"/></svg><span>복사</span>
-        </button>
-      </div>
-      <textarea id="input-area" placeholder="LaTeX 수식을 입력하거나 붙여넣으세요." aria-describedby="draft-status image-hint" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
       <div class="input-tools">
         <button class="btn" id="open-image" title="수식 이미지 선택">
           <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-scan"/></svg>이미지 인식
         </button>
         <input id="image-file" type="file" accept="image/png,image/jpeg,image/webp,image/bmp,image/gif,image/heic,image/heif,.heic,.heif" hidden>
-        <button class="btn" id="open-camera" title="카메라로 수식 촬영">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-camera"/></svg>촬영
+        <button class="btn" id="open-camera" aria-label="카메라로 수식 촬영" title="카메라로 수식 촬영">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-camera"/></svg><span>촬영</span>
         </button>
         <input id="camera-file" type="file" accept="image/*" capture="environment" hidden>
         <label class="handwriting-option" title="처음 사용할 때 손글씨 전용 모델 약 39MB를 받습니다. 사진은 이 기기에서만 처리합니다.">
           <input id="precise-ocr" type="checkbox" autocomplete="off">손글씨 정밀 인식 <span>비상업용</span>
         </label>
-        <span id="image-hint">사진을 붙여넣거나 끌어놓으세요</span>
-        <span class="count" id="input-count">0자</span>
       </div>
-    </section>
-    <button id="swap-btn" title="변환 결과를 반대 방향의 입력으로 사용" aria-label="변환 결과를 반대 방향의 입력으로 사용" disabled>
-      <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-swap"/></svg>
-    </button>
-    <section class="panel" id="output-panel">
-      <div class="panel-header">
-        <label class="panel-label" id="output-label" for="output-area"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg><span id="output-title">HWP 결과</span></label>
-        <button class="btn primary" id="copy-output" aria-label="변환 결과 복사" disabled>
-          <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-copy"/></svg><span>결과 복사</span>
-        </button>
+    </div>
+
+    <div class="image-result" id="image-result" hidden>
+      <img id="image-source" alt="인식할 수식 원본">
+      <canvas id="crop-preview" role="img" aria-label="선택한 수식 원본" hidden></canvas>
+      <div class="image-feedback">
+        <div role="status">
+          <strong id="image-label"></strong>
+          <p id="image-status"></p>
+        </div>
+        <div class="image-actions">
+          <button class="btn" id="crop-image" aria-haspopup="dialog" hidden>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-crop"/></svg>영역 선택
+          </button>
+          <button class="btn" id="retry-photo" hidden>손글씨 보정</button>
+          <button class="btn" id="other-formula" hidden>다른 결과 보기</button>
+          <button class="btn" id="review-formulas" aria-haspopup="dialog" aria-controls="review-dialog" hidden>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-eye"/></svg>후보 비교
+          </button>
+        </div>
       </div>
-      <textarea id="output-area" readonly placeholder="변환 결과가 여기에 표시됩니다." spellcheck="false"></textarea>
-      <span class="count" id="output-count">0자</span>
-    </section>
+      <button class="plain" id="close-image" aria-label="원본 닫기">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg>
+      </button>
+    </div>
+
+    <div class="converter">
+      <section class="panel" id="input-panel">
+        <div class="panel-header">
+          <label class="panel-label" id="input-label" for="input-area"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-code"/></svg><span id="input-title">LaTeX 입력</span></label>
+          <button class="plain" id="undo-input" title="이전 수식 복원" aria-label="이전 수식 복원" hidden>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-undo"/></svg>
+          </button>
+          <button class="plain" id="clear-input" title="입력 지우기" disabled>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-clear"/></svg>지우기
+          </button>
+          <button class="btn" id="copy-input" aria-label="입력 수식 복사" disabled>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-copy"/></svg><span>복사</span>
+          </button>
+        </div>
+        <textarea id="input-area" placeholder="LaTeX 수식을 입력하거나 붙여넣으세요." aria-describedby="draft-status image-hint" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+        <div class="panel-footer">
+          <span id="image-hint">사진을 붙여넣거나 끌어놓으세요</span>
+          <span class="count" id="input-count">0자</span>
+        </div>
+      </section>
+      <button id="swap-btn" title="변환 결과를 반대 방향의 입력으로 사용" aria-label="변환 결과를 반대 방향의 입력으로 사용" disabled>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-swap"/></svg>
+      </button>
+      <section class="panel" id="output-panel">
+        <div class="panel-header">
+          <label class="panel-label" id="output-label" for="output-area"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-page"/></svg><span id="output-title">HWP 결과</span></label>
+          <button class="btn primary" id="copy-output" aria-label="변환 결과 복사" disabled>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-copy"/></svg><span>결과 복사</span>
+          </button>
+        </div>
+        <textarea id="output-area" readonly placeholder="변환 결과가 여기에 표시됩니다." spellcheck="false"></textarea>
+        <div class="panel-footer">
+          <p class="save-info" title="입력한 수식은 변환 방향별로 이 브라우저에 자동 저장됩니다.">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-cloud"/></svg>
+            <span id="draft-status" role="status">자동 저장</span>
+          </p>
+          <span class="count" id="output-count">0자</span>
+        </div>
+      </section>
+    </div>
   </div>
 
   <section class="panel preview-section" aria-labelledby="preview-label">
@@ -176,6 +191,7 @@
       <summary>라이선스 및 참고 자료</summary>
       <p>본 제품은 한글과컴퓨터의 한글 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다. 관련 문서는 <a href="https://cdn.hancom.com/link/docs/%ED%95%9C%EA%B8%80%EB%AC%B8%EC%84%9C%ED%8C%8C%EC%9D%BC%ED%98%95%EC%8B%9D_%EC%88%98%EC%8B%9D_revision1.3.pdf" target="_blank" rel="noopener noreferrer">한글 문서 파일 형식 - 수식</a>에서 확인할 수 있습니다.</p>
       <p>수식 렌더링은 <a href="https://katex.org/" target="_blank" rel="noopener noreferrer">KaTeX</a>를 사용하며, KaTeX는 <a href="vendor/katex/LICENSE">MIT License</a>로 배포됩니다.</p>
+      <p>꽃잎 애니메이션에 Three.js(<a href="vendor/three/LICENSE">MIT</a>)를, 제목에는 나눔명조(<a href="vendor/title-font/OFL.txt">SIL Open Font License</a>)를 사용합니다.</p>
       <p>이미지 인식에는 <a href="https://huggingface.co/breezedeus/pix2text-mfr">Pix2Text-MFR</a>의 <a href="https://huggingface.co/allahurodrigues/pix2text-mfr-int8-kv">경량 모델</a>과 <a href="https://onnxruntime.ai/">ONNX Runtime Web</a>을 사용합니다. 두 프로젝트 모두 MIT 라이선스로 배포됩니다.</p>
     </details>
   </footer>
@@ -226,6 +242,7 @@
     <p>여러 줄이 찍혔다면 <strong>영역 선택</strong>을 눌러 수식 하나만 감싸세요. 지수, 분모, 행렬의 양쪽 괄호까지 포함하세요. 작은 수식은 <strong>선택 확대</strong>로 키워 범위를 조절할 수 있습니다.</p>
     <p>필기한 수식은 <strong>손글씨 정밀 인식</strong>을 켜고 붙여넣으세요. 이 브라우저에 선택을 기억합니다. 인쇄된 수식은 이 옵션을 끄면 기본 인식으로 읽습니다.</p>
     <p>정밀 인식 후 <strong>후보 비교</strong>가 나타나면 원본을 보며 숫자, 대소문자, 첨자를 확인하세요. 원하는 수식을 누르면 바로 적용됩니다.</p>
+    <p>아래첨자와 근호 안의 숫자가 흐리면 원본을 확대해 다시 읽습니다. 간단한 화학 반응식에서는 원소 기호와 양쪽의 원자 수를 비교해 후보를 추천합니다.</p>
     <p>정밀 인식에는 Wei Zhuo의 <a href="https://huggingface.co/wei2hu0/screen2tex-student" target="_blank" rel="noopener noreferrer">screen2tex student</a> 원본 모델을 사용합니다. 이 모델은 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/deed.ko" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a>에 따라 비상업적 용도로만 사용할 수 있습니다.</p>
     <p>손글씨를 잘못 읽으면 <strong>손글씨 보정</strong>으로 다시 시도하세요. <strong>다른 결과 보기</strong>가 나타나면 원본과 비교해 더 정확한 수식을 고르세요.</p>
     <p>인식이 불확실하면 이미지 크기를 바꾸거나 근호 위의 작은 숫자를 따로 읽습니다. 표시된 행·열 수와 부호, 지수를 원본과 비교하세요. LaTeX 입력란에서 고치면 HWP 결과도 함께 바뀝니다.</p>

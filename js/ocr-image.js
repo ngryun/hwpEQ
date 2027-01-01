@@ -88,7 +88,7 @@ function prepareFormulaImage(image, { crop, forcePhoto = false, precise = false 
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
   const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  const pen = precise && handwritingPixels(canvas, frame, forcePhoto);
+  const pen = precise && handwritingPixels(canvas, frame, { retry: forcePhoto });
   if (pen && !forcePhoto) pen.review = true;
   const tryContrast = pen && forcePhoto && frame.height < 32;
   const photo = prepareFormulaPhoto(frame, forcePhoto && !pen);
@@ -100,12 +100,16 @@ function prepareFormulaImage(image, { crop, forcePhoto = false, precise = false 
   };
   if (photo) {
     const prepared = prepareFormulaFrame(photo.canvas, photo.frame);
-    const colorPen = pen?.review ? () => unruleHandwriting(frame) : null;
+    const colorPen = pen ? () => unruleHandwriting(frame) : null;
+    // Read directly from the full-resolution crop, including on manual retry.
+    // The worker has already taken ownership of the first input buffer.
+    const detailPen = pen && ((unrule, area) => (unrule && unruleHandwriting(frame, area)) ||
+      handwritingPixels(canvas, frame, { area }));
     const tinyPen = pen?.review && frame.height < 32;
     const retryPen = pen?.review && (contrast => tinyPen
-      ? boostSmallHandwriting(frame, contrast) : handwritingPixels(canvas, frame, true));
+      ? boostSmallHandwriting(frame, contrast) : handwritingPixels(canvas, frame, { retry: true }));
     return { ...prepared, photo: true, forcePhoto, angle: photo.angle, original, pen, cleanedPen,
-      colorPen, tinyPen, retryPen };
+      colorPen, detailPen, tinyPen, retryPen };
   }
   return { ...original(), pen, forcePhoto, cleanedPen };
 }

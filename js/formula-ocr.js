@@ -155,6 +155,7 @@ function formulaWorker() {
     // fork and one structural fork. Rerunning the suffix lets the model
     // carry a changed variable through the rest of the expression.
     const forks = new Map();
+    let symbol;
     const endings = [];
     async function follow({ state, pieces, previous, loss, worst }, main) {
       let ending;
@@ -192,13 +193,20 @@ function formulaWorker() {
             const category = glyph ? 'glyph' : 'structure';
             const sameLetter = glyph && from.toLowerCase() === to.toLowerCase();
             const brace = from === '}' || to === '}';
+            // A leading coefficient can instead be the first letter of an
+            // element. Only spend a decoder pass on it for a reaction below.
+            const element = /^\d$/.test(from) && /^[A-Z]$/.test(to) &&
+              (!i || pieces.at(-1) === '+') && gap < Math.min(7, symbol?.gap ?? Infinity);
             const threshold = sameLetter ? 7 : brace ? 4 : 2.5;
-            if (gap < threshold && gap < (forks.get(category)?.gap ?? Infinity)) {
-              forks.set(category, {
+            const preferred = gap < threshold && gap < (forks.get(category)?.gap ?? Infinity);
+            if (element || preferred) {
+              const fork = {
                 state: { ...state }, pieces: [...pieces, to], previous: next, from, to, gap,
                 loss: loss + stepLoss + gap, worst: Math.max(worst, stepLoss + gap),
                 reason: sameLetter ? '대소문자' : glyph ? '문자·숫자' : brace ? '묶음 범위' : '수식 구조'
-              });
+              };
+              if (element) symbol = fork;
+              if (preferred) forks.set(category, fork);
             }
           }
         }
@@ -209,8 +217,11 @@ function formulaWorker() {
       }
       return { latex: '' };
     }
-    const best = await follow({ state: inputs, pieces: [], previous: 1, loss: 0, worst: 0 }, true);
+    const pieces = [];
+    const best = await follow({ state: inputs, pieces, previous: 1, loss: 0, worst: 0 }, true);
     if (!best.latex || !review || best.tokenCount > 96) return best;
+    if (symbol && /\\(?:up|down|right)arrow\b/.test(best.latex) &&
+        /^[a-z]$/.test(pieces[symbol.pieces.length])) forks.set('glyph', symbol);
     const choices = [];
     for (const fork of [...forks.values()].sort((a, b) => a.gap - b.gap)) {
       const { reason, from, to, gap } = fork;
