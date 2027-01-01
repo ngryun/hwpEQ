@@ -615,3 +615,52 @@ test("clipboard rejection leaves HWPX available and never claims a successful co
   assert.equal(page.elements["download-hwpx"].disabled, false);
   assert.equal(page.elements["copy-equation"].disabled, false);
 });
+
+test("private sessions neither display nor replace saved drafts, including direction swaps", () => {
+  const storage = createStorage();
+  storage.setItem("hwpeq:latex2hwp", "previous");
+  storage.setItem("hwpeq:hwp2latex", "previous hwp");
+  storage.setItem("hwpeq:mode", "hwp2latex");
+  storage.setItem("hwpeq:private", "on");
+  const page = loadPage(storage);
+  assert.doesNotMatch(page.input.value, /previous/);
+  page.type("a+4");
+  page.elements["swap-btn"].click();
+  page.type("x over y");
+  page.latex();
+  assert.equal(page.input.value, "a+4");
+  assert.equal(storage.getItem("hwpeq:latex2hwp"), "previous");
+  assert.equal(storage.getItem("hwpeq:hwp2latex"), "previous hwp");
+  assert.equal(storage.getItem("hwpeq:mode"), "hwp2latex");
+  storage.removeItem("hwpeq:private");
+  assert.equal(loadPage(storage).input.value, "previous hwp");
+});
+
+test("photo paste and drop go only to the active worksheet reader", () => {
+  const page = loadPage(createStorage());
+  const files = [new Blob(["photo"], {type:"image/png"})];
+  const opened = [];
+  page.window.pageOcr = { open: file => opened.push(file), isOpen: () => false };
+  page.elements["sheet-page"] = { hidden: false };
+  page.window.paste({ clipboardData: { files }, preventDefault() {} });
+  page.window.drop({ dataTransfer: { files }, preventDefault() {} });
+  page.window.pageOcr.isOpen = () => true;
+  page.window.paste({ clipboardData: { files }, preventDefault: assert.fail });
+  assert.deepEqual(opened, [files[0], files[0]]);
+});
+
+test("saved equation size is applied only for integer point sizes in the menu", async () => {
+  for (const [pref, expected] of [["9", 9], ["20", 20], ["20.5", 11], ["NaN", 11], ["-1", 11]]) {
+    const storage = createStorage();
+    storage.setItem("hwpeq:size", pref);
+    let received;
+    const page = loadPage(storage, undefined, {
+      hwpEquation: { async create(script, file, size) { received = size; return script; } },
+      navigator: { clipboard: { async write([item]) { await item.data["text/html"]; } } },
+      ClipboardItem: class { constructor(data) { this.data = data; } },
+      clearTimeout() {}, setTimeout() {}
+    });
+    await page.elements["copy-equation"].click();
+    assert.equal(received, expected);
+  }
+});

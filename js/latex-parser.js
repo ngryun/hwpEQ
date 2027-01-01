@@ -180,8 +180,7 @@ class LatexParser {
       if (t.type === TokenType.SYMBOL && (t.value === "+" || t.value === "-")) {
         const next = this.tokens[this.pos + 1];
         if (t.value === "-" && next && next.type === TokenType.SYMBOL && next.value === ">") break;
-        this.next();
-        node = { type: "BinaryOp", operator: t.value, left: node, right: this.parseTerm() };
+        node = parseAdditiveSign(this, node);
       } else {
         break;
       }
@@ -232,13 +231,8 @@ class LatexParser {
     const fc = this.tryParseFunctionCall();
     if (fc) return fc;
     const t = this.peek();
-    if (t.type === TokenType.SYMBOL && t.value === "+") {
-      this.next();
-      return { type: "UnaryOp", operator: "+", child: this.parseFactor() };
-    }
-    if (t.type === TokenType.SYMBOL && t.value === "-") {
-      this.next();
-      return { type: "UnaryOp", operator: "-", child: this.parseFactor() };
+    if (t.type === TokenType.SYMBOL && (t.value === "+" || t.value === "-")) {
+      return parseAdditiveSign(this);
     }
     if (t.type === TokenType.NUMBER) { this.next(); return { type: "Literal", value: t.value }; }
     if (t.type === TokenType.IDENT) {

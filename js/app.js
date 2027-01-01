@@ -51,10 +51,13 @@ const examples = [
 
 // Separate keys keep an edit in one direction from overwriting the other draft.
 const storagePrefix = 'hwpeq:';
+let privateMode = readSaved('private') === 'on';
+let formulaSize = Number(readSaved('size'));
+if (!Number.isInteger(formulaSize) || formulaSize < 9 || formulaSize > 20) formulaSize = 11;
 let mode;
 const drafts = {
-  latex2hwp: readSaved('latex2hwp'),
-  hwp2latex: readSaved('hwp2latex'),
+  latex2hwp: privateMode ? '' : readSaved('latex2hwp'),
+  hwp2latex: privateMode ? '' : readSaved('hwp2latex'),
 };
 const undoStacks = { latex2hwp: [], hwp2latex: [] };
 preciseOCR.checked = readSaved('precise') === 'on';
@@ -74,11 +77,14 @@ function readSaved(key) {
 }
 
 function saveValue(key, value) {
+  if (privateMode && ['mode', 'latex2hwp', 'hwp2latex', 'recent'].includes(key)) return;
   try {
     if (value === '') localStorage.removeItem(storagePrefix + key);
     else localStorage.setItem(storagePrefix + key, value);
+    return true;
   } catch {
     showStorageWarning();
+    return false;
   }
 }
 
@@ -170,6 +176,8 @@ function convert() {
   byId('output-count').textContent = result.length + '자';
   copyOutputBtn.disabled = swapBtn.disabled = !result;
   updateEquationButtons();
+  byId('to-worksheet').disabled = !result;
+  window.formulaLibrary?.sync();
   copyImageBtn.disabled = downloadBtn.disabled = true;
   preview.replaceChildren();
   preview.classList.remove('preview-error');
@@ -217,6 +225,7 @@ async function handleCopy(textarea) {
   if (!text.trim()) return;
   try {
     await navigator.clipboard.writeText(text);
+    if (textarea.value === text) window.formulaLibrary?.remember();
     notify(textarea === inputArea ? '입력 수식을 복사했습니다.' : '변환 결과를 복사했습니다.');
   } catch {
     if (textarea.value !== text) return;
@@ -253,6 +262,7 @@ function updateEquationButtons() {
 
 async function exportEquation(asFile) {
   const source = currentEquation();
+  const size = formulaSize;
   if (exportingEquation || !source) return;
   if (!asFile && stripsEquation) {
     notify('이 브라우저는 수식 정보를 지웁니다. Chrome으로 열거나 HWPX 저장을 이용하세요.');
@@ -267,8 +277,8 @@ async function exportEquation(asFile) {
   notify('한글 수식 개체를 준비하고 있습니다.');
   let creationFailed = false;
   try {
-    const payload = hwpEquation.create(source, asFile).then(blob => {
-      if (source !== currentEquation()) throw new Error('Equation changed');
+    const payload = hwpEquation.create(source, asFile, size).then(blob => {
+      if (source !== currentEquation() || size !== formulaSize) throw new Error('Equation changed');
       return blob;
     });
     // A browser can reject write() before requesting the promised data.
@@ -280,8 +290,9 @@ async function exportEquation(asFile) {
       await navigator.clipboard.write([new ClipboardItem({ 'text/html': payload })]);
       if (source === currentEquation()) notify('수식 개체를 복사했습니다. 한글 본문에 붙여넣으세요.');
     }
+    if (source === currentEquation()) window.formulaLibrary?.remember();
   } catch {
-    if (source !== currentEquation()) return;
+    if (source !== currentEquation() || size !== formulaSize) return;
     notify(asFile || creationFailed
       ? '수식 개체를 만들지 못했습니다. 수식과 rhwp 파일을 확인해 주세요.'
       : '개체 복사가 차단되었습니다. HWPX 저장을 이용하세요.');
@@ -487,24 +498,35 @@ reviewBtn.addEventListener('click', () => {
     if (choice && choice !== imageChoice) showImageChoice(choice, imageChoice);
   });
 });
+function receivePhoto(file) {
+  if (byId('sheet-page').hidden === false && window.pageOcr) {
+    if (imageJob) closeImage();
+    return window.pageOcr.open(file);
+  }
+  return recognizeImage(file);
+}
+
 window.addEventListener('paste', event => {
-  if (event.defaultPrevented || byId('help').open || cropDialog.open || reviewDialog.open) return;
+  if (event.defaultPrevented || byId('help').open || cropDialog.open || reviewDialog.open ||
+      window.pageOcr?.isOpen() || window.teacherDesk?.ignorePhoto()) return;
   const clipboard = event.clipboardData;
   const isImage = file => file && (file.type.startsWith('image/') || isPhonePhoto(file));
   const image = Array.from(clipboard?.files || []).find(isImage)
     || Array.from(clipboard?.items || [], item => item.kind === 'file' && item.getAsFile()).find(isImage);
   if (!image) return;
   event.preventDefault();
-  return recognizeImage(image);
+  return receivePhoto(image);
 });
 window.addEventListener('dragover', event => {
   if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
 });
 window.addEventListener('drop', event => {
   const files = event.dataTransfer?.files;
-  if (!files?.length) return;
+  if (event.defaultPrevented || !files?.length || window.pageOcr?.isOpen()) return;
   event.preventDefault();
-  if (!byId('help').open && !cropDialog.open && !reviewDialog.open) return recognizeImage(files[0]);
+  if (!byId('help').open && !cropDialog.open && !reviewDialog.open && !window.teacherDesk?.ignorePhoto()) {
+    return receivePhoto(files[0]);
+  }
 });
 
 copyInputBtn.addEventListener('click', () => handleCopy(inputArea));
@@ -547,6 +569,11 @@ inputArea.addEventListener('input', () => {
 
 // Pick up changes to the other direction without disturbing an active editor.
 window.addEventListener('storage', event => {
+  if (event.key === storagePrefix + 'private' || event.key === null) {
+    privateMode = event.newValue === 'on';
+    window.teacherDesk?.updatePrivacy();
+  }
+  if (privateMode) return;
   if (imageJob && (event.key === null || event.key === storagePrefix + 'latex2hwp')) closeImage();
   const other = mode === 'latex2hwp' ? 'hwp2latex' : 'latex2hwp';
   if (event.key === storagePrefix + other || event.key === null) {
@@ -556,7 +583,7 @@ window.addEventListener('storage', event => {
 });
 
 // A cleared draft has a saved mode. Show the introductory example only on a fresh visit.
-const savedMode = readSaved('mode');
+const savedMode = privateMode ? '' : readSaved('mode');
 if (!savedMode && !drafts.latex2hwp && !drafts.hwp2latex) {
   drafts.latex2hwp = examples[0].latex;
   const selectExample = () => {

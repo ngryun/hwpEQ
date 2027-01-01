@@ -499,6 +499,29 @@ for (const [input, expected] of LATEX_ROUND_TRIPS) {
   test(`LaTeX→HWP→LaTeX: ${input}`, () => assert.equal(convertHwpToLatex(convertLatexToHwp(input)), expected));
 }
 
+test("signs at the end of ion charges stay inside their own script in both directions", () => {
+  for (const [latex, hwp, canonical = latex] of [
+    ["H^{+}", "H^{+}"],
+    ["OH^{-}", "OH^{-}"],
+    ["Fe^{3+}", "Fe^{3+}"],
+    ["SO_{4}^{2-}", "SO_{4}^{2-}"],
+    ["H^+ + OH^-", "H^{+} + OH^{-}", "H^{+} + OH^{-}"],
+    ["Fe^{3+}+e^{-}\\rightarrow Fe^{2+}", "Fe^{3+} + e^{-} -> Fe^{2+}", "Fe^{3+} + e^{-} \\to Fe^{2+}"],
+    ["\\mathrm{H}^{+}+\\mathrm{OH}^{-}\\rightarrow\\mathrm{H_2O}",
+      "{rm H}^{+} + {rm OH}^{-} -> {rm H_{2}O}", "\\mathrm{H}^{+} + \\mathrm{OH}^{-} \\to \\mathrm{H_{2}O}"],
+    ["\\mathrm{H^{+}} + \\mathrm{OH^{-}}", "{rm H^{+}} + {rm OH^{-}}"],
+    ["\\frac{[H^{+}]}{[OH^{-}]}", "{[H^{+}]} over {[OH^{-}]}"],
+    ["x^{-1} + x^{+1}", "x^{-1} + x^{+1}"],
+    ["a_{n+1} - a_{n-1}", "a_{n + 1} - a_{n - 1}", "a_{n + 1} - a_{n - 1}"],
+    ["\\lim_{x\\to 0^{+}} x", "lim_{x -> 0^{+}} x", "\\lim_{x \\to 0^{+}} x"]
+  ]) {
+    assert.equal(convertLatexToHwp(latex), hwp, latex);
+    assert.equal(convertHwpToLatex(hwp), canonical, hwp);
+    assert.equal(convertLatexToHwp(canonical), hwp, canonical);
+  }
+  assert.equal(convertHwpToLatex("Fe^3+ + e^- -> Fe^2+"), "Fe^{3+} + e^{-} \\to Fe^{2+}");
+});
+
 test("LaTeX paste accepts paired delimiters and equation environments", () => {
   for (const input of [
     "$\\frac12$", " $$\n \\frac12\n$$ ", "\\(\\frac12\\)", "\\[ \\frac12 \\]",

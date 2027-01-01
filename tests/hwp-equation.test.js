@@ -6,16 +6,15 @@ const vm = require("node:vm");
 const { convertLatexToHwp } = require("./load-converter");
 
 // Exercise the same offline WebAssembly bundle as the page, without a network API.
-const page = vm.createContext({ atob, Blob, DecompressionStream, Response, TextDecoder, TextEncoder });
+const page = vm.createContext({ atob, btoa, Blob, DecompressionStream, Response, TextDecoder, TextEncoder });
 page.window = page;
 for (const file of ["vendor/rhwp/rhwp.min.js", "js/hwp-equation.js"]) {
   const filename = path.join(__dirname, "..", file);
   vm.runInContext(fs.readFileSync(filename, "utf8"), page, { filename });
 }
-const { create } = vm.runInContext("hwpEquation", page);
+const { create, createDocument } = vm.runInContext("hwpEquation", page);
 
-async function clipboardJson(script) {
-  const blob = await create(script, false);
+async function clipboardJson(blob) {
   assert.equal(blob.type, "text/html");
   const html = await blob.text();
   assert.match(html, /id="hwpEditorBoardContent"/);
@@ -54,7 +53,7 @@ for (const [name, script] of [
   ["Korean and HTML comment delimiters", '한글 "값" & x < y --> </div> <!-- z']
 ]) {
   test("clipboard paste and HWPX download preserve one editable equation: " + name, async () => {
-    const json = await clipboardJson(script);
+    const json = await clipboardJson(await create(script, false));
     const HwpDocument = await page.rhwp.ready();
     const doc = HwpDocument.createEmpty();
     try {
@@ -71,3 +70,63 @@ for (const [name, script] of [
     }
   });
 }
+
+test("worksheet preserves Korean, blank paragraphs, inline equations and graphs on paste and HWPX export", async () => {
+  // Distinct one-pixel fixtures also detect accidental reuse of a graph's binary id.
+  const black = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGNg+A8AAQIBAEK+vGgAAAAASUVORK5CYII=", "base64");
+  const white = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=", "base64");
+  const rows = [
+    [{ text: "1. 조건 " }, { hwp: "x < 2" }, { text: " 일 때 " }, { hwp: "a" }, { hwp: "b" }, { text: "의 값" }],
+    [],
+    [{ text: "① " }, { png: black, width: 1200, height: 900 }, { text: "   ② " }, { hwp: "y = x ^{2}" }],
+    [{ png: white, width: 144, height: 100 }, { text: "  --> " }, { text: "<그림>" }],
+    [{ hwp: "a + b" }]
+  ];
+  const json = await clipboardJson(await createDocument(rows, false, 18));
+  const ids = Object.values(JSON.parse(json).cs).map(control => control.id);
+  assert.equal(new Set(ids).size, 7);
+  const HwpDocument = await page.rhwp.ready();
+  const target = HwpDocument.createEmpty();
+  try {
+    target.createBlankDocument();
+    assert.equal(JSON.parse(target.pasteHwpJson(0, 0, 0, json)).ok, true);
+    const file = await createDocument(rows, true, 18);
+    for (const bytes of [target.exportHwpx(), new Uint8Array(await file.arrayBuffer())]) {
+      const doc = new HwpDocument(bytes);
+      try {
+        assert.equal(doc.getParagraphCount(0), rows.length);
+        assert.equal(JSON.parse(doc.getTextFileUnicode()), "1. 조건  일 때 의 값\r\n\r\n①    ② \r\n  --> <그림>\r\n");
+        // Advancing over an inline object leaves the text offset unchanged.
+        const offsets = Array.from({ length: doc.getLogicalLength(0, 0) + 1 }, (_, i) => doc.logicalToTextOffset(0, 0, i));
+        assert.deepEqual(offsets.filter((n, i) => n === offsets[i - 1]), [6, 11, 11]);
+        const controls = JSON.parse(doc.getControls()).filter(c => ["eqed", "gso"].includes(c.ctrlId));
+        assert.deepEqual(controls.map(c => c.para), [0, 0, 0, 2, 2, 3, 4]);
+        const items = controls.map(({ ctrlId, para, controlIndex }) => {
+          if (ctrlId === "eqed") {
+            const eq = JSON.parse(doc.getEquationProperties(0, para, controlIndex, -1, -1));
+            assert.equal(eq.treatAsChar, true);
+            assert.equal(eq.fontSize, 1800);
+            return eq.script;
+          }
+          const pic = JSON.parse(doc.getPictureProperties(0, para, controlIndex));
+          assert.equal(pic.treatAsChar, true);
+          assert.deepEqual(Buffer.from(doc.getControlImageData(0, para, "", controlIndex)), para === 2 ? black : white);
+          return [pic.width, pic.height];
+        });
+        assert.deepEqual(items, ["x < 2", "a", "b", [40000, 30000], "y = x ^{2}", [10800, 7500], "a + b"]);
+      } finally {
+        doc.free();
+      }
+    }
+  } finally {
+    target.free();
+  }
+});
+
+test("single equation supports the worksheet size range", async () => {
+  for (const size of [9, 11, 20]) {
+    const json = await clipboardJson(await create("x", false, size));
+    assert.equal(Object.values(JSON.parse(json).cs)[0].eq.bu, size * 100);
+  }
+  for (const size of [8, 21, NaN]) await assert.rejects(create("x", false, size));
+});

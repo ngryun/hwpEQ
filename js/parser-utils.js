@@ -7,6 +7,26 @@ function parseTokenSlice(ParserClass, tokens) {
   return new ParserClass([...filtered, { type: TokenType.EOF, value: "" }]).parse();
 }
 
+// H^{+} and Fe^{3+} end with a sign, not an operator expecting another
+// operand. Leave the closer to its group. An unbraced HWP script is a
+// separate token slice, so it may end at EOF instead.
+function parseAdditiveSign(parser, left = null) {
+  const operator = parser.next().value;
+  const next = parser.peek();
+  if (next.type === TokenType.EOF ||
+      (next.type === TokenType.SYMBOL && !next.escaped && ["}", ")", "]", "#", "\\\\", "&"].includes(next.value)) ||
+      parser.matchKeyword("right") || parser.matchKeyword("RIGHT")) {
+    const sign = { type: "Literal", value: operator };
+    if (!left) return sign;
+    if (operator.length === 1 && left.type === "Literal" && /^\d+$/.test(left.value)) {
+      return { type: "Literal", value: left.value + operator };
+    }
+    return { type: "BinaryOp", operator: "", left, right: sign };
+  }
+  if (left) return { type: "BinaryOp", operator, left, right: parser.parseTerm() };
+  return { type: "UnaryOp", operator, child: parser.parseFactor() };
+}
+
 // A raw | may also be a separator, as in P(A|B). Only pair bars in the same group.
 function findClosingBar(tokens, start) {
   let depth = 0;

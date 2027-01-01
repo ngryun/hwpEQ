@@ -153,9 +153,7 @@ class HwpParser {
     while (true) {
       const t = this.peek();
       if (t.type === TokenType.SYMBOL && HWP_ADDITIVE_OPERATORS.includes(t.value)) {
-        this.next();
-        const right = this.parseTerm();
-        node = { type: "BinaryOp", operator: t.value, left: node, right };
+        node = parseAdditiveSign(this, node);
       } else {
         break;
       }
@@ -356,8 +354,7 @@ class HwpParser {
     if (fc) return fc;
     const t = this.peek();
     if (t.type === TokenType.SYMBOL && HWP_ADDITIVE_OPERATORS.includes(t.value)) {
-      this.next();
-      return { type: "UnaryOp", operator: t.value, child: this.parseFactor() };
+      return parseAdditiveSign(this);
     }
     if (t.type === TokenType.NUMBER) { this.next(); return this.maybeParseSubSup({ type: "Literal", value: t.value }); }
     if (t.type === TokenType.IDENT) {

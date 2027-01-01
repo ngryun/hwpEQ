@@ -1,7 +1,8 @@
 // Decorative only. Both renderers use the same petal, wind and motion controls.
 (() => {
   const button = document.getElementById('toggle-petals');
-  const workspace = document.querySelector('.workspace');
+  const header = document.querySelector('.header');
+  const nav = document.querySelector('.desk-nav');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const key = 'hwpeq:petals';
   let canvas = document.getElementById('petals');
@@ -177,7 +178,7 @@
     const sameWidth = width === canvas.clientWidth;
     width = canvas.clientWidth;
     height = canvas.clientHeight;
-    margin = workspace.getBoundingClientRect().left;
+    margin = header.getBoundingClientRect().left;
     // Avoid allocating a full-resolution Retina surface on large monitors.
     display.resize(width, height, Math.min(devicePixelRatio, 1.5, Math.sqrt(3200000 / (width * height))));
     if (sameWidth) {
@@ -190,7 +191,7 @@
     // Distribute the visible particles along the margins and the open sky.
     // The central region stays behind the opaque editor at every scroll position.
     function scatter(side, count) {
-      const span = side ? height + 80 : workspace.offsetTop + 90;
+      const span = side ? height + 80 : nav.offsetTop + nav.offsetHeight + 90;
       for (let i = 0; i < count; i++) {
         const depth = random(-.55, .32);
         const x = side ? margin * random(.08, .95) : width * ((i * .618 + .15) % 1);
