@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const { convertHwpToLatex, convertLatexToHwp, normalizeLatexInput } = require("./load-converter");
 
 const HWP_TO_LATEX = [
+  ["80 div 2 = □", "80\\div2 = \\square"],
   // Core syntax
   ["x^2 + y^2", "x^{2} + y^{2}"],
   ["y^2 over z", "\\frac{y^{2}}{z}"],
@@ -237,7 +238,7 @@ const HWP_TO_LATEX_TERM_RULES = [
   ["1 over {1 + 1 over x}", "\\frac{1}{1 + \\frac{1}{x}}"],
   ["bigg / {x+y} over {x-y}", "\\bigg/\\frac{x + y}{x - y}"],
   ["n+1 choose k", "\\binom{n + 1}{k}"],
-  ["10a^3 over b^2 times ~□ ~÷ b^3 over 2a =( 2a^2 over b )^3", "\\frac{10a^{3}}{b^{2}} \\times ~□~÷\\frac{b^{3}}{2a} = (\\frac{2a^{2}}{b})^{3}"],
+  ["10a^3 over b^2 times ~□ ~÷ b^3 over 2a =( 2a^2 over b )^3", "\\frac{10a^{3}}{b^{2}} \\times ~\\square~÷\\frac{b^{3}}{2a} = (\\frac{2a^{2}}{b})^{3}"],
   ["over b", "\\frac{}{b}"],
   ["a over {}", "\\frac{a}{}"],
   // An unbraced script runs to the next space
@@ -286,7 +287,8 @@ const LATEX_TO_HWP = [
   ["\\sum_{1}^{n} {k^2}", "sum_{1}^{n} k^{2}"],
   ["a \\le b", "a LEQ b"],
   ["x \\geq 0", "x GEQ 0"],
-  ["a \\neq b", "a != b"],
+  ["a \\neq b", "a NEQ b"],
+  ["a \\ne 0", "a NEQ 0"],
   ["\\binom{n}{k}", "n choose k"],
   ["1+2+\\cdots+n", "1 + 2 + cdots + n"],
   ["f(x) = x^2", "f(x) = x^{2}"],

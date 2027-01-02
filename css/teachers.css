@@ -130,8 +130,12 @@
 
 /* Formula library */
 #library-page { padding: 19px var(--inset) var(--inset); }
-#library-search { width: min(310px, 65%); padding-left: 12px; }
-#library-filter { margin: 19px 0 10px; gap: 7px; }
+#library-search { width: 322px; min-width: 0; max-width: 100%; padding-left: 12px; }
+#library-guide { color: var(--accent); font-size: 12px; font-weight: 500; min-height: 30px; gap: 4px; }
+#library-guide span { font-size: 14px; }
+#library-note { margin-top: 8px; font-size: 13px; color: var(--muted); line-height: 1.65; }
+#library-filter { margin: 17px 0 14px; gap: 7px; }
+#library-filter [data-category="즐겨찾기"] { margin-left: auto; }
 #library-filter button {
   font-size: 13px;
   border-radius: 18px;
@@ -146,8 +150,38 @@
   font-weight: 650;
   color: var(--accent);
 }
-.library-summary { color: var(--muted); font-size: 13px; min-height: 36px; justify-content: space-between; margin-bottom: 6px; }
+#library-curriculum {
+  display: grid;
+  grid-template-columns: .8fr 1fr 1.4fr;
+  gap: 16px;
+  padding: 13px 16px;
+  background: #fff6f6;
+  border-radius: 12px;
+  border: 1px solid #f4e3e5;
+}
+#library-curriculum label {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+#library-curriculum select { flex: 1; min-width: 0; width: 100%; }
+.library-summary { color: var(--muted); font-size: 13px; min-height: 44px; justify-content: space-between; }
+#library-reset { color: var(--accent); font-size: 13px; }
 #library-list { display: grid; gap: 12px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.library-heading {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 15px;
+  margin: 12px 0 0;
+}
+.library-heading:first-child { margin-top: 0; }
+.library-heading::after { content: ''; flex: 1; height: 1px; background: var(--line); }
 .library-card { display: flex; flex-direction: column; background: white; border: 1px solid var(--line); border-radius: 12px; }
 .library-card:hover { border-color: #dc9faf; }
 .library-open {
@@ -160,6 +194,7 @@
   border-radius: 12px 12px 0 0;
 }
 .library-open:hover { background: #fffbfa; }
+.library-topic { order: -1; font-size: 12px; color: var(--accent); text-align: left; white-space: normal; margin-bottom: -8px; }
 .library-name { font-size: 14px; font-weight: 650; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .library-math { display: block; margin: auto 0; overflow-x: auto; padding: 6px 0; min-height: 43px; }
 .library-math .katex-display { width: max-content; min-width: 100%; margin: 0; }
@@ -183,6 +218,8 @@
   .sheet-side-foot .desk-row { gap: 6px; }
 }
 @media (max-width: 760px) {
+  #library-curriculum { gap: 10px; padding: 11px; }
+  #library-curriculum label { align-items: stretch; flex-direction: column; gap: 5px; }
   .desk-nav { margin-bottom: 13px; gap: 1px; padding: 4px; width: 100%; }
   .desk-nav button { padding-inline: 8px; font-size: 13px; }
   .desk-nav #desk-settings { padding-inline: 7px; }
@@ -197,6 +234,13 @@
   .sheet-actions label { margin-right: 8px; }
 }
 @media (max-width: 560px) {
+  #library-search { width: 100%; }
+  #library-filter { margin-block: 11px; gap: 6px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  #library-filter [data-category="즐겨찾기"] { margin-left: 0; grid-column: span 2; }
+  #library-filter [data-category="최근 사용"] { grid-column: span 3; }
+  #library-curriculum { grid-template-columns: 1fr 1.2fr; }
+  #library-curriculum label:last-child { grid-column: 1 / -1; }
+  .library-summary { gap: 4px; padding-block: 5px; }
   .desk-nav [data-page] { flex-direction: column; gap: 4px; font-size: 12px; padding: 6px 5px; }
   .desk-nav, .desk-nav button { border-radius: 14px; }
   .desk-nav #desk-settings { padding: 5px; }

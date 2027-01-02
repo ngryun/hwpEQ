@@ -37,6 +37,14 @@
 <script defer src="js/app.js"></script>
 <script defer src="js/teacher-desk.js"></script>
 <script defer src="js/worksheet.js"></script>
+<script defer src="js/library-elementary.js"></script>
+<script defer src="js/library-middle.js"></script>
+<script defer src="js/library-high.js"></script>
+<script defer src="js/library-elective.js"></script>
+<script defer src="js/library-science-basic.js"></script>
+<script defer src="js/library-science-middle.js"></script>
+<script defer src="js/library-science-high.js"></script>
+<script defer src="js/library-science-elective.js"></script>
 <script defer src="js/formula-library.js"></script>
 <script defer src="js/teacher-graph.js"></script>
 <script defer src="js/page-choices.js"></script>
@@ -291,12 +299,21 @@
 
   <section id="library-page" class="desk-card desk-page" aria-label="수식 자료실" hidden>
     <div class="desk-row library-top">
-      <h2 class="panel-label">수식 자료실</h2>
-      <input id="library-search" type="search" placeholder="이름 또는 수식 검색" aria-label="수식 검색">
+      <h2 class="panel-label"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-book"/></svg>수식 자료실
+        <button id="library-guide" aria-expanded="false" aria-controls="library-note">2022 개정 교육과정 <span aria-hidden="true">ⓘ</span></button>
+      </h2>
+      <input id="library-search" type="search" placeholder="학년, 단원, 성취기준 코드 또는 수식 검색" aria-label="수식 자료실 검색">
     </div>
+    <p id="library-note" hidden>교육부 고시 제2022-33호 [별책 8] 수학과, [별책 9] 과학과의 관련 성취기준을 카드 아래에 표시했습니다. 초·중학교의 개별 학년과 단원은 수업용 분류로, 교과서에 따라 다를 수 있습니다. 고등학교는 이수 과목으로 찾으세요.</p>
     <div id="library-filter" class="desk-row" role="group" aria-label="분류"></div>
+    <div id="library-curriculum" role="group" aria-label="교육과정으로 찾기">
+      <label>학교급<select id="library-school"></select></label>
+      <label><span id="library-course-label">학년·과목</span><select id="library-course"></select></label>
+      <label>단원<select id="library-unit"></select></label>
+    </div>
     <div class="desk-row library-summary">
       <span id="library-count" role="status"></span>
+      <button class="plain" id="library-reset" hidden>조건 초기화</button>
       <button class="plain" id="clear-recent" hidden>최근 기록 비우기</button>
     </div>
     <div id="library-list"></div>
@@ -386,7 +403,9 @@
     <p>‘문항·학습지’에서 문장과 수식을 함께 붙이거나 ‘시험지 사진’으로 여러 줄을 인식합니다. ‘예시 넣기’로 입력 형식을 확인하세요. 정답이 있는 자료는 학생용 미리보기를 꼭 검토하세요.</p>
     <p>시험지가 두 단이면 ‘두 단으로 읽기’를 선택하세요. 옆 문항이나 손이 함께 찍혔다면 ‘문항 영역 먼저 선택’을 켜고 문제와 보기 전체를 감싸세요. ①~⑤ 번호는 원의 위치와 순서를 보고 복원합니다. 보기 순서와 부호, 분수, 지수를 확인하세요. 수직선 같은 그림 보기는 사진으로 들어갈 수 있습니다.</p>
     <p>정밀 분리는 처음에 수식 인식 도구 외에 약 94MB를 내려받습니다. 정밀 분리를 끄면 기본 인식을 사용합니다. 수식 자동 인식도 끄면 인터넷 연결 없이 인쇄된 글자만 읽습니다.</p>
-    <p>‘수식 자료실’에서 자주 쓰는 공식과 최근 기록을 찾아 쓰고, ‘그래프’에서 좌표평면을 학습지에 넣을 수 있습니다. 공용 PC에서는 설정에서 ‘기록 남기지 않기’를 켜세요.</p>
+    <p>‘수식 자료실’에서 수학이나 과학을 고르고 학교급, 학년 또는 과목, 단원을 선택하세요. ‘중2 일차함수’나 ‘9수03-15’처럼 검색할 수 있습니다. 카드를 누르면 변환기에서 열리고 ‘문항에 넣기’를 누르면 학습지에 수식이 추가됩니다.</p>
+    <p>교육부 고시 제2022-33호 [별책 8] 수학과 교육과정과 [별책 9] 과학과 교육과정의 성취기준에 연결한 수업용 예시입니다. 관찰·탐구 예시의 수치는 수업용으로 구성했습니다. 초·중학교의 개별 학년과 단원은 학년군 기준을 수업용으로 나눈 것으로 교과서에 따라 다를 수 있습니다. 고등학교는 과목별로 분류했습니다.</p>
+    <p>‘그래프’에서 좌표평면을 학습지에 넣을 수 있습니다. 공용 PC에서는 설정에서 ‘기록 남기지 않기’를 켜세요.</p>
     <h3>수식 이미지로 입력하기</h3>
     <p>손글씨 사진이나 인쇄된 수식을 붙여넣거나 <strong>이미지 인식</strong>으로 여세요. 휴대폰에서는 <strong>촬영</strong>을 눌러 종이와 카메라를 평행하게 두고 찍으세요. HEIC 사진이 열리지 않으면 JPG로 저장해 주세요.</p>
     <p>여러 줄이 찍혔다면 <strong>영역 선택</strong>을 눌러 수식 하나만 감싸세요. 지수, 분모, 행렬의 양쪽 괄호까지 포함하세요. 작은 수식은 <strong>선택 확대</strong>로 키워 범위를 조절할 수 있습니다.</p>

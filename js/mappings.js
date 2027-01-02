@@ -24,6 +24,8 @@ const GREEK_CAPITAL_TO_LATEX = {
 
 // HWP names whose meaning depends on the exact spelling.
 const HWP_LITERAL_TO_LATEX = {
+  "□": "\\square",
+  "⇌": "\\rightleftharpoons",
   Lim: "\\lim",
   "...": "\\ldots",
   // Greek lowercase
@@ -134,6 +136,7 @@ const HWP_LIMIT_FORM_TO_LATEX = { union: "\\bigcup", inter: "\\bigcap" };
 // (Relation names such as \to and \leq are in LATEX_RELATION_NAMES.)
 const LATEX_LITERAL_TO_HWP = {
   // Arrows
+  rightleftharpoons: "⇌",
   updownarrow: "udarrow",
   Uparrow: "UPARROW", Downarrow: "DOWNARROW", Updownarrow: "UDARROW",
   hookleftarrow: "hookleft", hookrightarrow: "hookright",
@@ -195,7 +198,8 @@ const BINARY_OP_TO_LATEX = {
 
 // Operators whose HWP spelling differs from the internal name.
 const OPERATOR_TO_HWP = {
-  "<=": "LEQ", ">=": "GEQ", "<>": "!=",
+  // The equation renderer displays != literally. Use the named relation.
+  "<=": "LEQ", ">=": "GEQ", "<>": "NEQ", "!=": "NEQ",
   "=>": "RARROW", "<==": "LARROW", "<=>": "LRARROW"
 };
 
