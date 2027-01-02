@@ -636,16 +636,17 @@ test("private sessions neither display nor replace saved drafts, including direc
   assert.equal(loadPage(storage).input.value, "previous hwp");
 });
 
-test("photo paste and drop go only to the active worksheet reader", () => {
+test("a photo pasted or dropped on the exam converter is read there, unless another tab or dialog is in front", () => {
   const page = loadPage(createStorage());
   const files = [new Blob(["photo"], {type:"image/png"})];
   const opened = [];
-  page.window.pageOcr = { open: file => opened.push(file), isOpen: () => false };
+  page.window.pageOcr = { open: file => opened.push(file) };
   page.elements["sheet-page"] = { hidden: false };
   page.window.paste({ clipboardData: { files }, preventDefault() {} });
   page.window.drop({ dataTransfer: { files }, preventDefault() {} });
-  page.window.pageOcr.isOpen = () => true;
+  page.window.teacherDesk = { ignorePhoto: () => true };
   page.window.paste({ clipboardData: { files }, preventDefault: assert.fail });
+  page.window.drop({ dataTransfer: { files }, preventDefault() {} });
   assert.deepEqual(opened, [files[0], files[0]]);
 });
 

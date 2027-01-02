@@ -508,7 +508,7 @@ function receivePhoto(file) {
 
 window.addEventListener('paste', event => {
   if (event.defaultPrevented || byId('help').open || cropDialog.open || reviewDialog.open ||
-      window.pageOcr?.isOpen() || window.teacherDesk?.ignorePhoto()) return;
+      window.teacherDesk?.ignorePhoto()) return;
   const clipboard = event.clipboardData;
   const isImage = file => file && (file.type.startsWith('image/') || isPhonePhoto(file));
   const image = Array.from(clipboard?.files || []).find(isImage)
@@ -522,7 +522,7 @@ window.addEventListener('dragover', event => {
 });
 window.addEventListener('drop', event => {
   const files = event.dataTransfer?.files;
-  if (event.defaultPrevented || !files?.length || window.pageOcr?.isOpen()) return;
+  if (event.defaultPrevented || !files?.length) return;
   event.preventDefault();
   if (!byId('help').open && !cropDialog.open && !reviewDialog.open && !window.teacherDesk?.ignorePhoto()) {
     return receivePhoto(files[0]);

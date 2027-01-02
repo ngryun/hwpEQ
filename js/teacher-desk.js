@@ -90,7 +90,7 @@
       button.textContent = glyph;
       button.title = code || glyph;
       button.addEventListener('click', () => {
-        const type = target === inputArea ? (mode === 'hwp2latex' ? 'hwp' : 'latex') : byId('sheet-mode').value;
+        const type = target !== inputArea ? 'mixed' : mode === 'hwp2latex' ? 'hwp' : 'latex';
         const latex = !code ? glyph : code.startsWith('^') ? code : '\\' + code;
         let value = latex;
         if (type === 'hwp' && code) value = ' ' + convertLatexToHwp(latex) + ' ';
@@ -114,7 +114,7 @@
   }
   for (const id of ['input-symbols', 'sheet-symbols']) {
     byId(id).addEventListener('click', () => {
-      target = id === 'input-symbols' ? inputArea : byId('sheet-source');
+      target = id === 'input-symbols' ? inputArea : window.worksheet.target();
       symbols.showModal();
     });
   }

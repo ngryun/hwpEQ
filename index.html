@@ -46,6 +46,7 @@
 <script defer src="js/library-science-high.js"></script>
 <script defer src="js/library-science-elective.js"></script>
 <script defer src="js/formula-library.js"></script>
+<script defer src="js/graph-math.js"></script>
 <script defer src="js/teacher-graph.js"></script>
 <script defer src="js/page-choices.js"></script>
 <script defer src="js/page-layout.js"></script>
@@ -98,7 +99,7 @@
 
   <nav class="desk-nav" aria-label="작업 선택">
     <button data-page="formula" aria-current="page"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-code"/></svg>수식 변환</button>
-    <button data-page="sheet"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-page"/></svg>문항·학습지</button>
+    <button data-page="sheet"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-scan"/></svg>시험지 변환</button>
     <button data-page="library"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-book"/></svg>수식 자료실</button>
     <button data-page="graph"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 3v17h17M6 16c6 0 5-11 14-11"/></svg>그래프</button>
     <button id="desk-settings" aria-label="저장 및 개인정보 설정" aria-haspopup="dialog" title="저장 및 개인정보 설정">
@@ -189,7 +190,7 @@
             <span id="draft-status" role="status">자동 저장</span>
           </p>
           <button class="plain" id="add-favorite" aria-pressed="false">☆ 즐겨찾기</button>
-          <button class="plain" id="to-worksheet">문항에 추가</button>
+          <button class="plain" id="to-worksheet" title="시험지 변환의 문서에 이 수식을 추가">문서에 추가</button>
           <span class="count" id="output-count">0자</span>
         </div>
       </section>
@@ -229,71 +230,60 @@
   </section>
   </div>
 
-  <section class="desk-page" id="sheet-page" aria-label="문항 및 학습지" hidden>
+  <section class="desk-page" id="sheet-page" aria-label="시험지 변환" hidden>
     <div class="desk-card">
       <div class="sheet-actions desk-row">
-        <select id="sheet-mode" aria-label="문항 입력 형식">
-          <option value="mixed">문장 + 수식</option>
-          <option value="latex">줄마다 LaTeX</option>
-          <option value="hwp">줄마다 HWP</option>
-        </select>
-        <button class="btn" id="open-page-photo"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-scan"/></svg>시험지 사진</button>
-        <button class="plain" id="sheet-sample">예시 넣기</button>
-        <div class="desk-spacer"></div>
-        <label class="sheet-mixed"><input type="checkbox" id="align-answers" checked> 보기 자동 정렬</label>
-        <label class="sheet-mixed"><input type="checkbox" id="sheet-heading"> 학습지 머리말</label>
+        <button class="btn" id="po-choose"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-scan"/></svg>사진 선택</button>
+        <input type="file" id="po-file" accept="image/*" hidden>
+        <button class="btn" id="po-crop" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-crop"/></svg>문항 영역 선택</button>
+        <button class="btn" id="po-reread" hidden>두 단으로 다시 읽기</button>
+        <span id="po-status" role="status"></span>
+        <button class="btn" id="po-stop" hidden>중단</button>
+        <button class="plain" id="sheet-clear" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-clear"/></svg>전체 지우기</button>
       </div>
-      <div id="sheet-metadata" class="desk-row" hidden>
-        <input type="text" id="sheet-title" maxlength="90" placeholder="학습지 제목" aria-label="학습지 제목">
-        <label><input type="checkbox" id="sheet-name" checked> 학년·반·번호·이름 칸</label>
-      </div>
-      <div class="sheet-grid">
+      <div class="sheet-grid" id="sheet-grid">
         <div class="sheet-side">
-          <div class="desk-row sheet-side-top">
-            <label class="panel-label" for="sheet-source" id="sheet-input-label">문항 원문</label>
-            <button class="plain" id="sheet-math" title="선택한 부분을 수식으로 표시">수식 표시</button>
-            <button class="plain" id="sheet-note" title="정답과 해설을 교사용으로 지정">교사용 표시</button>
-            <button class="plain" id="sheet-clear">지우기</button>
-          </div>
-          <textarea id="sheet-source" aria-describedby="sheet-tip" placeholder="문항이나 AI 답변을 여기에 붙여넣으세요.&#10;&#10;예) $x^2=9$를 만족하는 양수 $x$를 구하시오.&#10;정답: $3$" spellcheck="false" autocomplete="off"></textarea>
-          <div class="sheet-side-foot">
-            <p id="sheet-tip"></p>
-            <div class="desk-row">
-              <button class="btn" id="sheet-formula">현재 수식 넣기</button>
-              <button class="btn" id="sheet-choices">①~⑤ 넣기</button>
-              <button class="btn" id="sheet-symbols">기호</button>
-            </div>
+          <button id="po-drop">
+            <strong>인쇄된 시험지 사진을 끌어 놓거나 붙여넣으세요</strong>
+            <span>문장은 글자로, 수식은 한글 수식 개체로 바꿉니다. 사진은 이 기기에서만 읽고 전송하지 않습니다.</span>
+          </button>
+          <p id="po-tip" hidden>줄을 누르면 사진에서 그 자리를 표시합니다. 읽지 못한 수식은 사진에서 드래그하세요. 줄의 글자를 먼저 선택하면 그 부분만 바꿉니다.</p>
+          <div id="po-photo" hidden><canvas id="po-view" aria-label="사진에서 줄 선택 또는 수식 영역 드래그"></canvas></div>
+          <div class="po-options desk-row" role="group" aria-label="사진 읽기 설정">
+            <label><input id="po-area" type="checkbox">문항 영역 먼저 선택</label>
+            <label><input id="po-columns" type="checkbox">두 단으로 읽기</label>
+            <label><input id="po-math" type="checkbox" checked>수식 자동 인식 <span>처음 53MB</span></label>
+            <label><input id="po-precise" type="checkbox" checked>한글·수식·보기 정밀 분리 <span>처음 94MB 추가</span></label>
           </div>
         </div>
-        <div class="sheet-side">
-          <div class="desk-row sheet-side-top">
-            <h2 class="panel-label">미리보기</h2>
-            <div class="edition sheet-mixed" role="group" aria-label="대상 선택">
-              <button id="student" aria-pressed="true">학생용</button>
-              <button id="teacher" aria-pressed="false">교사용</button>
-            </div>
+        <div class="sheet-side" id="sheet-doc">
+          <div id="sheet-rows" role="group" aria-label="읽은 내용"></div>
+          <div class="sheet-tools desk-row" id="sheet-tools">
+            <button class="plain" id="sheet-add">줄 추가</button>
+            <button class="plain" id="sheet-math" title="선택한 글자를 수식으로 표시">수식 표시</button>
+            <button class="plain" id="sheet-formula" title="수식 변환 탭의 수식을 커서 위치에 넣기">현재 수식 넣기</button>
+            <button class="plain" id="sheet-symbols">기호</button>
           </div>
-          <div id="sheet-paper" class="sheet-paper" role="region" tabindex="0" aria-label="한글로 내보낼 내용"></div>
-          <div class="sheet-side-foot">
-            <p id="sheet-summary" role="status"></p>
-            <div class="desk-row">
-              <select class="formula-size" aria-label="문항 수식 크기"></select>
-              <button class="plain" id="sheet-print">인쇄</button>
-              <div class="desk-spacer"></div>
-              <button class="btn" id="sheet-download">HWPX 저장</button>
-              <button class="btn primary" id="sheet-copy"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-copy"/></svg><span>문항 전체 복사</span></button>
-            </div>
-          </div>
+        </div>
+      </div>
+      <div class="sheet-side-foot">
+        <p id="sheet-summary" role="status"></p>
+        <div class="desk-row">
+          <label><input type="checkbox" id="align-answers" checked> 보기 자동 정렬</label>
+          <div class="desk-spacer"></div>
+          <select class="formula-size" aria-label="문서 수식 크기"></select>
+          <button class="btn" id="sheet-download"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-page"/></svg>HWPX 저장</button>
+          <button class="btn primary" id="sheet-copy"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#i-copy"/></svg><span>전체 복사</span></button>
         </div>
       </div>
     </div>
     <details class="desk-card sheet-help">
-      <summary>AI 답변, 여러 수식, 정답과 해설을 넣는 방법</summary>
-      <p>ChatGPT나 Gemini 답변을 복사해 왼쪽에 붙여넣으세요. 일반 텍스트에서는 수식을 $…$, $$…$$, \(…\) 또는 \[…\]로 감쌉니다. 원문이 사라진 이미지나 일부 웹 수식은 직접 확인하세요.</p>
-      <p>수식만 여러 개라면 ‘줄마다 LaTeX’ 또는 ‘줄마다 HWP’를 고르세요. 한 줄에 수식 하나씩 넣고 한 번에 복사할 수 있습니다.</p>
-      <p>‘정답:’ 또는 ‘해설:’로 시작하면 다음 번호 문항까지 교사용으로 분류합니다. 번호를 처음부터 다시 매기거나 공통 내용을 이어 쓸 때는 별도 줄에 [[본문]]을 넣으세요.</p>
-      <p>복잡한 풀이는 범위를 선택해 ‘교사용 표시’를 누르세요. 별도 줄의 [[교사용]]과 [[/교사용]] 사이가 학생용에서 빠집니다. 내보내기 전에 미리보기를 확인하세요.</p>
-      <p>그래프는 삽입된 자리에 [[그래프 1]]처럼 표시됩니다. 그래프가 있는 원고는 페이지를 닫기 전에 HWPX로 저장하세요. 문항 원문과 그래프는 브라우저 기록에 저장하지 않습니다.</p>
+      <summary>사진 읽기, 고치기, AI 답변 붙여넣기</summary>
+      <p>인쇄된 시험지 사진을 넣으면 문장은 글자로, 수식은 한글 수식 개체로 바꿉니다. 줄을 누르면 사진에서 그 자리를 표시합니다. 줄마다 바뀐 결과를 원본과 비교하고, 틀린 곳은 그 줄의 입력란에서 고치세요.</p>
+      <p>읽지 못한 수식은 사진에서 드래그하세요. 줄의 글자를 먼저 선택하고 드래그하면 그 부분만 수식으로 바꿉니다. 수식은 $…$로 감쌉니다. 글자를 선택하고 ‘수식 표시’를 눌러도 됩니다.</p>
+      <p>여러 쪽은 사진을 한 장씩 이어서 넣으세요. 앞에서 읽은 줄은 남고 새 줄이 아래에 붙습니다. 시험지가 두 단이면 ‘두 단으로 읽기’를, 옆 문항이나 손이 함께 찍혔다면 ‘문항 영역 먼저 선택’을 켜세요.</p>
+      <p>ChatGPT나 Gemini 답변은 빈 줄에 붙여넣으세요. $…$, $$…$$, \(…\), \[…\]로 감싼 수식을 한글 수식 개체로 바꿉니다. 원문이 사라진 이미지나 일부 웹 수식은 직접 확인하세요.</p>
+      <p>표, 글상자, 단 나눔 같은 편집 형태는 옮기지 않습니다. 그림 보기와 그래프는 [[그래프 1]]처럼 표시된 자리에 그림으로 들어갑니다. 읽은 내용은 브라우저에 저장하지 않으니 페이지를 닫기 전에 HWPX로 저장하세요.</p>
     </details>
   </section>
 
@@ -344,7 +334,7 @@
     <label><input type="checkbox" id="private-mode"> 기록 남기지 않기</label>
     <p>이 기기에 새 수식 초안과 변환 기록을 저장하지 않습니다. 기존 저장 내용은 유지됩니다. 직접 추가한 즐겨찾기와 설정은 저장됩니다.</p>
     <label>한글 수식 크기 <select class="formula-size" aria-label="기본 한글 수식 크기"></select></label>
-    <p>수식 개체 복사와 문항·학습지의 HWPX 저장에 함께 적용합니다.</p>
+    <p>수식 개체 복사와 시험지 변환의 복사·HWPX 저장에 함께 적용합니다.</p>
     <button class="btn" id="clear-drafts">저장된 초안과 최근 기록 삭제</button>
     <p id="prefs-status" role="status"></p>
   </div>
@@ -399,13 +389,15 @@
     <h3>한글 본문에 붙여넣기</h3>
     <p><strong>수식 개체 복사</strong>를 누른 뒤 한글 본문에서 Ctrl+V 또는 Mac의 ⌘V를 누르세요. 붙인 수식을 두 번 클릭하면 편집할 수 있습니다. 두 변환 방향 모두 한글 수식을 복사합니다.</p>
     <p>Mac에서는 Chrome을 권장합니다. Safari처럼 클립보드에서 수식 정보가 사라지는 브라우저나 붙여넣기가 안 되는 한글 버전에서는 <strong>HWPX 저장</strong>으로 받은 문서를 한글에서 열어 수식을 복사하세요. 기존처럼 수식 편집기에 스크립트를 넣으려면 HWP 결과의 <strong>코드 복사</strong>를 사용하세요.</p>
-    <h3>문항과 학습지 만들기</h3>
-    <p>‘문항·학습지’에서 문장과 수식을 함께 붙이거나 ‘시험지 사진’으로 여러 줄을 인식합니다. ‘예시 넣기’로 입력 형식을 확인하세요. 정답이 있는 자료는 학생용 미리보기를 꼭 검토하세요.</p>
+    <h3>시험지를 한글 문서로 바꾸기</h3>
+    <p>‘시험지 변환’에 인쇄된 시험지 사진을 끌어 놓거나 붙여넣으세요. 문장은 글자로, 수식은 한글 수식 개체로 바꿉니다. 줄마다 사진의 원본과 바뀐 결과를 비교해 고친 뒤 <strong>전체 복사</strong>나 <strong>HWPX 저장</strong>을 누르세요. 여러 쪽은 한 장씩 이어서 넣습니다.</p>
+    <p>ChatGPT나 Gemini 답변처럼 수식을 $…$로 감싼 글도 빈 줄에 붙여넣어 바꿀 수 있습니다. 표와 글상자, 단 나눔 같은 편집 형태는 옮기지 않습니다.</p>
     <p>시험지가 두 단이면 ‘두 단으로 읽기’를 선택하세요. 옆 문항이나 손이 함께 찍혔다면 ‘문항 영역 먼저 선택’을 켜고 문제와 보기 전체를 감싸세요. ①~⑤ 번호는 원의 위치와 순서를 보고 복원합니다. 보기 순서와 부호, 분수, 지수를 확인하세요. 수직선 같은 그림 보기는 사진으로 들어갈 수 있습니다.</p>
     <p>정밀 분리는 처음에 수식 인식 도구 외에 약 94MB를 내려받습니다. 정밀 분리를 끄면 기본 인식을 사용합니다. 수식 자동 인식도 끄면 인터넷 연결 없이 인쇄된 글자만 읽습니다.</p>
-    <p>‘수식 자료실’에서 수학이나 과학을 고르고 학교급, 학년 또는 과목, 단원을 선택하세요. ‘중2 일차함수’나 ‘9수03-15’처럼 검색할 수 있습니다. 카드를 누르면 변환기에서 열리고 ‘문항에 넣기’를 누르면 학습지에 수식이 추가됩니다.</p>
+    <p>‘수식 자료실’에서 수학이나 과학을 고르고 학교급, 학년 또는 과목, 단원을 선택하세요. ‘중2 일차함수’나 ‘9수03-15’처럼 검색할 수 있습니다. 카드를 누르면 변환기에서 열리고 ‘문서에 넣기’를 누르면 시험지 변환의 문서에 수식이 추가됩니다.</p>
     <p>교육부 고시 제2022-33호 [별책 8] 수학과 교육과정과 [별책 9] 과학과 교육과정의 성취기준에 연결한 수업용 예시입니다. 관찰·탐구 예시의 수치는 수업용으로 구성했습니다. 초·중학교의 개별 학년과 단원은 학년군 기준을 수업용으로 나눈 것으로 교과서에 따라 다를 수 있습니다. 고등학교는 과목별로 분류했습니다.</p>
-    <p>‘그래프’에서 좌표평면을 학습지에 넣을 수 있습니다. 공용 PC에서는 설정에서 ‘기록 남기지 않기’를 켜세요.</p>
+    <p>‘그래프’에서는 시험지에 넣을 그림을 인쇄 크기(mm)로 그립니다. 함수식 외에 세로선 x = 2, 원 x^2 + y^2 = 4 같은 등식을 쓸 수 있고, 점과 색칠한 넓이를 더할 수 있습니다. 점근선은 점선으로, 점의 좌표는 축까지 점선을 그어 값으로 표시하며, 곡선 이름표는 끌어서 옮깁니다. <strong>문서에 넣기</strong>를 누르면 시험지 변환의 문서에 그 크기로 들어갑니다.</p>
+    <p>공용 PC에서는 설정에서 ‘기록 남기지 않기’를 켜세요.</p>
     <h3>수식 이미지로 입력하기</h3>
     <p>손글씨 사진이나 인쇄된 수식을 붙여넣거나 <strong>이미지 인식</strong>으로 여세요. 휴대폰에서는 <strong>촬영</strong>을 눌러 종이와 카메라를 평행하게 두고 찍으세요. HEIC 사진이 열리지 않으면 JPG로 저장해 주세요.</p>
     <p>여러 줄이 찍혔다면 <strong>영역 선택</strong>을 눌러 수식 하나만 감싸세요. 지수, 분모, 행렬의 양쪽 괄호까지 포함하세요. 작은 수식은 <strong>선택 확대</strong>로 키워 범위를 조절할 수 있습니다.</p>
@@ -415,7 +407,7 @@
     <p>정밀 인식에는 Wei Zhuo의 <a href="https://huggingface.co/wei2hu0/screen2tex-student" target="_blank" rel="noopener noreferrer">screen2tex student</a> 원본 모델을 사용합니다. 이 모델은 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/deed.ko" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a>에 따라 비상업적 용도로만 사용할 수 있습니다.</p>
     <p>손글씨를 잘못 읽으면 <strong>손글씨 보정</strong>으로 다시 시도하세요. <strong>다른 결과 보기</strong>가 나타나면 원본과 비교해 더 정확한 수식을 고르세요.</p>
     <p>인식이 불확실하면 이미지 크기를 바꾸거나 근호 위의 작은 숫자를 따로 읽습니다. 표시된 행·열 수와 부호, 지수를 원본과 비교하세요. LaTeX 입력란에서 고치면 HWP 결과도 함께 바뀝니다.</p>
-    <p>처음에는 인터넷으로 인식 도구를 받습니다. 기본 인식은 약 53MB이며, 정밀 인식은 공통 실행 도구 외에 약 39MB의 모델이 필요합니다. 사진은 기기 안에서 처리하며 서버에 보내지 않습니다. 단일 수식은 ‘기록 남기지 않기’를 켜면 브라우저에 저장되지 않습니다. 시험지 사진으로 읽은 원문은 창을 닫기 전에 파일로 저장하세요.</p>
+    <p>처음에는 인터넷으로 인식 도구를 받습니다. 기본 인식은 약 53MB이며, 정밀 인식은 공통 실행 도구 외에 약 39MB의 모델이 필요합니다. 사진은 기기 안에서 처리하며 서버에 보내지 않습니다. 단일 수식은 ‘기록 남기지 않기’를 켜면 브라우저에 저장되지 않습니다. 시험지 변환에서 읽은 내용은 창을 닫기 전에 파일로 저장하세요.</p>
     <h3>이전 수식으로 돌아가기</h3>
     <p>위쪽의 방향 버튼은 각 방향의 마지막 수식을 불러옵니다. 가운데 화살표를 누르면 변환 결과를 반대 방향에서 편집할 수 있습니다.</p>
     <p>이미지 인식, 예제 선택, 지우기, 방향 교환 직후에는 지우기 옆의 <strong>↶</strong> 버튼으로 이전 수식을 복원할 수 있습니다.</p>

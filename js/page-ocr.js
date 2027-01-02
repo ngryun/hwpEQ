@@ -221,24 +221,25 @@ window.pageOcr = (() => {
     }
   }
 
-  let dialog, status, view, source, job, drag, currentFile, currentCrop;
-  let rows = [], selected = -1;
-  const diagrams = [];
-  const get = id => dialog.querySelector('#po-' + id);
+  // Rows live in the conversion document. Only those read from the photo that
+  // is on screen keep a usable box, so every scan gets its own number.
+  let status, view, source, job, drag, currentFile, currentCrop, scan = 0;
+  const get = id => document.getElementById('po-' + id);
+  const sheet = () => window.worksheet;
+  const owns = row => !!source && !!row?.box && row.scan === scan;
 
   function controls() {
     get('stop').hidden = !job;
-    get('choose').disabled = !!job;
-    get('columns').disabled = get('math').disabled = !!job;
+    get('choose').disabled = get('drop').disabled = !!job;
+    get('columns').disabled = get('math').disabled = get('area').disabled = !!job;
     get('precise').disabled = !!job || !get('math').checked;
-    get('area').disabled = !!job;
     get('crop').hidden = !currentFile || !!job;
     get('reread').hidden = !source || !!job;
     get('reread').textContent = get('columns').checked ? '한 단으로 다시 읽기' : '두 단으로 다시 읽기';
-    get('add').disabled = !!job || !rows.some(r => r.text.trim());
-    get('work').hidden = !source;
-    get('options').hidden = !!source;
-    get('rows').inert = !!job;
+    get('drop').hidden = !!source;
+    get('photo').hidden = get('tip').hidden = !source;
+    document.getElementById('sheet-grid').classList.toggle('has-photo', !!source);
+    sheet().setBusy(!!job);
   }
 
   function stop() {
@@ -248,16 +249,10 @@ window.pageOcr = (() => {
     controls();
   }
 
-  function clear() {
+  function reset() {
     stop();
-    source = null;
-    currentFile = null;
-    currentCrop = null;
-    rows = [];
-    diagrams.length = 0;
-    selected = -1;
+    source = currentFile = currentCrop = null;
     view.width = view.height = 1;
-    get('rows').replaceChildren();
     status.textContent = '';
     controls();
   }
@@ -277,7 +272,7 @@ window.pageOcr = (() => {
     }
   }
 
-  async function loadImage(file, signal) {
+  async function loadImage(file, crop, signal) {
     if (file.size > 25 * 1024 * 1024) throw new Error('25MB 이하의 사진을 선택하세요.');
     const img = new Image();
     img.src = URL.createObjectURL(file);
@@ -285,7 +280,7 @@ window.pageOcr = (() => {
     catch { throw new Error('사진을 열 수 없습니다. JPG 또는 PNG로 시도하세요.'); }
     finally { URL.revokeObjectURL(img.src); }
     signal.throwIfAborted();
-    const region = currentCrop || { x: 0, y: 0, width: 1, height: 1 };
+    const region = crop || { x: 0, y: 0, width: 1, height: 1 };
     const w = img.width * region.width, h = img.height * region.height;
     const scale = Math.min(1, 2200 / Math.max(w, h));
     const canvas = document.createElement('canvas');
@@ -299,12 +294,12 @@ window.pageOcr = (() => {
     // Red proofreading marks can connect four independent lines of print.
     // Keep dark strokes and neutral ink; ignore saturated red over light paper.
     const rgb = frame.data;
-    if (currentCrop) for (let i = 0; i < rgb.length; i += 4) {
+    if (crop) for (let i = 0; i < rgb.length; i += 4) {
       if (rgb[i] > 100 && rgb[i] > rgb[i + 1] * 1.36 && rgb[i] > rgb[i + 2] * 1.27) {
         rgb[i] = rgb[i + 1] = rgb[i + 2] = Math.min(255, rgb[i] + 42);
       }
     }
-    if (currentCrop) ctx.putImageData(frame, 0, 0);
+    if (crop) ctx.putImageData(frame, 0, 0);
     // Keep antialiased Hangul on light screenshots. Re-level photographed
     // pages and invert dark sheets before projecting them into rows.
     const dark = frame.data[0] + frame.data[1] + frame.data[2] < 384;
@@ -346,16 +341,14 @@ window.pageOcr = (() => {
       plan.push(...examLayout.plan(mask, left, right, boxes, choices));
     }
     if (!plan.length) return false;
-    const lines = plan.map(({ box }) => ({ box, text: '', original: '', low: false }));
-    rows = lines;
-    render();
+    const lines = sheet().add(plan.map(({ box }) => ({ box, scan, text: '', original: '', low: false })));
+    let pictures = 0;
     for (const [index, row] of plan.entries()) {
       signal.throwIfAborted();
       const line = lines[index];
       const label = '문장과 수식 인식 중 ' + (index + 1) + '/' + plan.length;
       status.textContent = label;
-      selected = index;
-      draw();
+      sheet().select(line);
       const whole = !row.items && await examLayout.korean(photo, row.box, read);
       const parts = row.items || examLayout.refine(mask, row, whole.letters);
       for (const [pos, part] of parts.entries()) {
@@ -372,10 +365,11 @@ window.pageOcr = (() => {
           const png = new Uint8Array(await (await new Promise(ok => canvas.toBlob(ok))).arrayBuffer());
           signal.throwIfAborted();
           const width = Math.min(w, 310);
-          const id = diagrams.push({ png, width, height: Math.round(h * width / w) });
-          line.text += (pos ? '\n' : '') + part.label + '\n[[보기 그림 ' + id + ']]';
+          line.text += (pos ? '\n' : '') + part.label + '\n' +
+            sheet().graphToken({ png, width, height: Math.round(h * width / w) });
           line.original = line.text;
           line.low = true;
+          pictures++;
           continue;
         }
         const local = whole && whole.letters.filter(c => c.x >= box.x0 - 1 && c.x < box.x1 + 1 && c.text.trim());
@@ -436,26 +430,31 @@ window.pageOcr = (() => {
         .replace(/(\d(?:\.\d+)?)정(?=[\])])/g, '$1점')
         .replace(/\$ +(?=[이가의을를은는에와과](?:\s|[가-힣?.,]|$))/g, '$');
       if (whole) line.original = whole.text;
-      const input = get('rows').children[index].querySelector('textarea');
-      input.value = line.text;
+      sheet().update(line);
     }
-    selected = -1;
-    render();
-    status.textContent = rows.length + '줄 · 보기 ' + plan.filter(r => r.items).length + '세트. ' +
-      (diagrams.length ? '그림 보기는 사진으로 들어갑니다. ' : '') + '원본과 비교한 뒤 추가하세요.';
+    sheet().select(null);
+    status.textContent = lines.length + '줄 · 보기 ' + plan.filter(r => r.items).length + '세트. ' +
+      (pictures ? '그림 보기는 사진으로 들어갑니다. ' : '') + '원본과 비교해 고친 뒤 저장하세요.';
     return true;
   }
 
-  async function scan(file, signal) {
+  async function readPhoto(file, crop, again, signal) {
     status.textContent = '사진의 밝기와 기울기를 보정하고 있어요…';
-    const { frame, canvas } = await loadImage(file, signal);
+    const { frame, canvas } = await loadImage(file, crop, signal);
     signal.throwIfAborted();
     const split = get('columns').checked;
     const divider = examLayout.divider(frame);
     const columns = split ? [0, divider || Math.floor(canvas.width / 2)] : [0];
+    // Reading the same photo again replaces its rows. Another photo continues
+    // the document: earlier rows keep their text and only lose their boxes.
+    if (again) sheet().remove(owns);
+    currentFile = file;
+    currentCrop = crop;
     source = canvas;
+    scan++;
     view.width = source.width;
     view.height = source.height;
+    controls();
     let fallback = false;
     if (get('math').checked && get('precise').checked) {
       try {
@@ -463,10 +462,7 @@ window.pageOcr = (() => {
       } catch (error) {
         signal.throwIfAborted();
         console.warn('시험지 정밀 인식을 마치지 못했습니다.', error);
-        rows = [];
-        selected = -1;
-        diagrams.length = 0;
-        render();
+        sheet().remove(owns);
         fallback = true;
       }
     }
@@ -486,39 +482,34 @@ window.pageOcr = (() => {
     status.textContent = '한글과 영어를 인식하고 있어요…';
     const result = await readText(images, signal);
     signal.throwIfAborted();
-    rows = result.flatMap(({ tsv, plain }, i) =>
-      pageOcrLayout.combine(boxes[i], pageOcrLayout.parse(tsv, plain, columns[i])));
-    controls();
-    render();
-    if (!rows.length) {
+    const lines = sheet().add(result.flatMap(({ tsv, plain }, i) =>
+      pageOcrLayout.combine(boxes[i], pageOcrLayout.parse(tsv, plain, columns[i]))).map(row => ({ ...row, scan })));
+    if (!lines.length) {
       status.textContent = '인식된 줄이 없습니다. 사진에서 수식 부분을 드래그해 보세요.';
       return;
     }
     if (get('math').checked) {
-      const tasks = rows.flatMap((row, index) => row.regions.slice().reverse().map(box => ({ row, box, index })));
-      for (const [i, { row, box, index }] of tasks.entries()) {
-        selected = index;
-        draw();
+      const tasks = lines.flatMap(row => row.regions.slice().reverse().map(box => ({ row, box })));
+      for (const [i, { row, box }] of tasks.entries()) {
+        sheet().select(row);
         const label = '수식 인식 중 ' + (i + 1) + '/' + tasks.length;
         let latex;
         try { latex = await formula(box, signal, label); }
         catch {
           signal.throwIfAborted();
           status.textContent = '수식 인식을 중단했습니다. 인터넷 연결을 확인하고 필요한 수식을 다시 선택하세요.';
-          render();
+          sheet().select(null);
           return;
         }
         signal.throwIfAborted();
-        if (latex) {
-          row.text = row.text.slice(0, box.start) + latex + row.text.slice(box.end);
-          get('rows').children[index].querySelector('textarea').value = row.text;
-        } else row.low = true;
+        if (latex) row.text = row.text.slice(0, box.start) + latex + row.text.slice(box.end);
+        else row.low = true;
+        sheet().update(row);
       }
     }
-    selected = -1;
-    render();
+    sheet().select(null);
     status.textContent = (fallback ? '정밀 인식에 실패해 기본 인식으로 ' : '') +
-      rows.length + '줄을 읽었습니다. 문항 번호와 수식을 원본과 비교하세요.';
+      lines.length + '줄을 읽었습니다. 문항 번호와 수식을 원본과 비교하세요.';
   }
 
   function draw(region) {
@@ -534,80 +525,34 @@ window.pageOcr = (() => {
         ctx.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
       }
     };
-    rows.forEach(({ box }, i) => rect(box, i === selected));
+    const selected = sheet().selected();
+    for (const row of sheet().rows) if (owns(row)) rect(row.box, row === selected);
     if (region) rect(region, true);
   }
 
-  function focusRow(index) {
-    selected = index;
-    const input = get('rows').children[index]?.querySelector('textarea');
-    input?.focus({ preventScroll: true });
-    input?.scrollIntoView({ block: 'nearest' });
+  // The document calls this whenever another row is selected.
+  function show(row) {
     draw();
-  }
-
-  function revealBox(box) {
+    if (!owns(row)) return;
     const pane = view.parentElement;
-    const top = box.y0 * view.clientHeight / view.height;
-    const bottom = box.y1 * view.clientHeight / view.height;
+    const top = row.box.y0 * view.clientHeight / view.height;
+    const bottom = row.box.y1 * view.clientHeight / view.height;
     if (top < pane.scrollTop || bottom > pane.scrollTop + pane.clientHeight - 20) {
       pane.scrollTop = (top + bottom - pane.clientHeight) / 2;
     }
   }
 
-  function render() {
-    get('rows').replaceChildren();
-    rows.forEach((row, i) => {
-      const line = document.createElement('div');
-      line.className = 'po-line';
-      const label = document.createElement('strong');
-      label.textContent = i + 1 + (row.low ? ' · 확인 필요' : '번 줄');
-      line.append(label);
-      const input = document.createElement('textarea');
-      input.spellcheck = false;
-      input.autocomplete = 'off';
-      input.rows = Math.min(5, Math.max(2, row.text.split('\n').length));
-      input.value = row.text;
-      input.placeholder = '읽지 못한 내용을 입력하세요.';
-      input.setAttribute('aria-label', (i + 1) + '번 줄');
-      input.addEventListener('input', () => { row.text = input.value; controls(); });
-      input.addEventListener('focus', () => { selected = i; draw(); revealBox(row.box); });
-      const button = (text, click) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.textContent = text;
-        b.addEventListener('click', click);
-        line.append(b);
-      };
-      button('줄 전체를 수식으로', () => run(async signal => {
-        selected = i;
-        draw();
-        const latex = await formula(row.box, signal, '수식 인식 중…');
-        if (latex) { row.text = input.value = latex; }
-        status.textContent = latex ? '변환된 수식을 확인하세요.' : '수식을 읽지 못했습니다. 영역을 더 좁게 선택해 보세요.';
-      }));
-      button('원문', () => { row.text = input.value = row.original; controls(); });
-      if (i) button('위와 합치기', () => {
-        const prev = rows[i - 1];
-        prev.text = (prev.text + ' ' + row.text).trim();
-        prev.original = (prev.original + ' ' + row.original).trim();
-        prev.low ||= row.low;
-        for (const k of ['x0', 'y0']) prev.box[k] = Math.min(prev.box[k], row.box[k]);
-        for (const k of ['x1', 'y1']) prev.box[k] = Math.max(prev.box[k], row.box[k]);
-        rows.splice(i, 1);
-        render();
-        focusRow(i - 1);
-      });
-      button('삭제', () => {
-        rows.splice(i, 1);
-        selected = -1;
-        render();
-      });
-      line.append(input);
-      get('rows').append(line);
+  function readRow(row) {
+    if (!owns(row)) return;
+    run(async signal => {
+      sheet().select(row);
+      const latex = await formula(row.box, signal, '수식 인식 중…');
+      if (latex) {
+        row.text = latex;
+        sheet().update(row);
+      }
+      status.textContent = latex ? '변환된 수식을 확인하세요.' : '수식을 읽지 못했습니다. 영역을 더 좁게 선택해 보세요.';
     });
-    draw();
-    controls();
   }
 
   function point(event) {
@@ -629,26 +574,26 @@ window.pageOcr = (() => {
     const { x, y } = drag;
     drag = null;
     if (box.x1 - box.x0 < 6 || box.y1 - box.y0 < 6) {
-      focusRow(rows.findIndex(({ box: b }) => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1));
+      sheet().select(sheet().rows.find(row => owns(row) &&
+        x >= row.box.x0 && x <= row.box.x1 && y >= row.box.y0 && y <= row.box.y1), true);
       return;
     }
-    draw(box);
-    const input = get('rows').children[selected]?.querySelector('textarea');
-    const start = input?.selectionStart, end = input?.selectionEnd;
+    const target = sheet().selected();
+    const start = target?.input.selectionStart, end = target?.input.selectionEnd;
+    let added;
     run(async signal => {
+      draw(box);
       const text = await formula(box, signal, '선택한 수식 인식 중…');
       if (!text) { status.textContent = '수식을 읽지 못했습니다. 영역을 다시 선택하세요.'; return; }
-      if (input && start < end) {
-        input.setRangeText(text, start, end, 'end');
-        rows[selected].text = input.value;
+      if (target && start < end) {
+        target.text = target.text.slice(0, start) + text + target.text.slice(end);
+        sheet().update(target);
         status.textContent = '선택한 글자를 수식으로 바꿨습니다.';
       } else {
-        selected = selected < 0 ? rows.length : selected + 1;
-        rows.splice(selected, 0, { text, original: text, box, low: true });
+        [added] = sheet().add([{ text, original: text, box, scan, low: true }], target);
         status.textContent = '수식을 새 줄로 추가했습니다.';
       }
-      render();
-    }).finally(() => { if (source && !job) focusRow(selected); });
+    }).finally(() => { if (source && !job) sheet().select(added || target, true); });
   }
 
   function chooseArea(file) {
@@ -661,7 +606,7 @@ window.pageOcr = (() => {
         await img.decode();
         signal.throwIfAborted();
         document.getElementById('crop-dialog').addEventListener('close', release, { once: true });
-        openFormulaCrop(img, crop => importFile(file, false, crop), file === currentFile ? currentCrop : null, true);
+        openFormulaCrop(img, crop => importFile(file, { crop }), file === currentFile ? currentCrop : null, true);
       } catch {
         release();
         throw new Error('사진을 열 수 없습니다. JPG 또는 PNG로 시도하세요.');
@@ -669,62 +614,31 @@ window.pageOcr = (() => {
     });
   }
 
-  function importFile(file, switchColumns = false, crop = null) {
+  function importFile(file, { columns = false, crop = null } = {}) {
     if (!file || job) return;
-    if (!switchColumns && !crop && get('area').checked) return chooseArea(file);
-    if (rows.some(row => row.text.trim()) && !confirm('검토 중인 내용을 지우고 사진을 다시 읽을까요?')) return;
-    if (switchColumns) crop = currentCrop;
-    clear();
-    if (switchColumns) get('columns').checked = !get('columns').checked;
-    currentFile = file;
-    currentCrop = crop;
-    run(signal => scan(file, signal));
+    if (!columns && !crop && get('area').checked) return chooseArea(file);
+    const again = columns || file === currentFile;
+    if (again && sheet().rows.some(row => owns(row) && row.text.trim()) &&
+        !confirm('이 사진에서 읽은 줄을 지우고 다시 읽을까요?')) return;
+    if (columns) {
+      crop = currentCrop;
+      get('columns').checked = !get('columns').checked;
+    }
+    run(signal => readPhoto(file, crop, again, signal));
   }
 
-  function createDialog() {
-    dialog = document.createElement('dialog');
-    dialog.id = 'page-ocr-dialog';
-    dialog.setAttribute('aria-labelledby', 'po-title');
-    dialog.innerHTML =
-      '<div class="po-bar"><h2 id="po-title">시험지 사진 읽기</h2>' +
-      '<button id="po-close" class="plain" aria-label="닫기">✕</button></div>' +
-      '<div id="po-options"><p>인쇄된 시험지 한 장을 여기에 끌어 놓거나 붙여넣으세요.</p>' +
-      '<p>한글과 영어, 수식을 이 기기에서 읽습니다. 사진은 전송하지 않습니다.</p>' +
-      '<label><input id="po-area" type="checkbox">문항 영역 먼저 선택</label>' +
-      '<label><input id="po-columns" type="checkbox">두 단으로 읽기 (왼쪽부터)</label>' +
-      '<label><input id="po-math" type="checkbox" checked>수식 자동 인식 (처음 약 53MB 다운로드)</label>' +
-      '<label><input id="po-precise" type="checkbox" checked>한글·수식·보기 정밀 분리 (처음 약 94MB 추가)</label></div>' +
-      '<input type="file" hidden accept="image/*" id="po-file">' +
-      '<div id="po-work" hidden><p>줄을 눌러 확인하고 Enter로 나누세요. 사진에서 수식을 드래그하면 새 줄로 추가됩니다. ' +
-      '먼저 글자를 선택하면 그 부분만 바꿉니다.</p><div class="po-grid"><div class="po-photo">' +
-      '<canvas id="po-view" aria-label="사진에서 줄 선택 또는 수식 영역 드래그"></canvas></div>' +
-      '<div id="po-rows"></div></div></div>' +
-      '<div class="po-bar"><button class="btn" id="po-choose">사진 선택</button>' +
-      '<button class="btn" id="po-crop" hidden>문항 영역 선택</button>' +
-      '<button class="btn" id="po-reread" hidden>두 단으로 다시 읽기</button>' +
-      '<span id="po-status" role="status"></span><button class="btn" id="po-stop" hidden>중단</button>' +
-      '<button class="btn primary" id="po-add" disabled>학습지에 추가</button></div>';
-    document.body.append(dialog);
+  function setup() {
     status = get('status');
     view = get('view');
     get('math').onchange = controls;
-    get('choose').onclick = () => get('file').click();
+    get('choose').onclick = get('drop').onclick = () => get('file').click();
     get('crop').onclick = () => chooseArea(currentFile);
-    get('reread').onclick = () => importFile(currentFile, true);
+    get('reread').onclick = () => importFile(currentFile, { columns: true });
     get('file').onchange = event => {
       importFile(event.target.files[0]);
       event.target.value = '';
     };
-    get('stop').onclick = () => { stop(); render(); status.textContent = '인식을 중단했습니다.'; };
-    get('close').onclick = () => dialog.close();
-    dialog.onclose = () => { if (!dialog.open) clear(); };
-    get('add').onclick = () => {
-      const text = rows.map(row => row.text.trim()).filter(Boolean).join('\n');
-      if (text && window.insertWorksheetText(text, diagrams) !== false) {
-        dialog.close();
-        notify('사진에서 읽은 내용을 학습지에 추가했습니다.');
-      }
-    };
+    get('stop').onclick = () => { stop(); status.textContent = '인식을 중단했습니다.'; };
     view.onpointerdown = event => {
       if (job || !event.isPrimary || event.button !== 0) return;
       event.preventDefault();
@@ -734,23 +648,11 @@ window.pageOcr = (() => {
     view.onpointermove = event => { if (drag && event.isPrimary) draw(region(event)); };
     view.onpointerup = event => { if (event.isPrimary) finishSelection(event); };
     view.onpointercancel = () => { drag = null; draw(); };
-    dialog.ondragover = event => { event.preventDefault(); event.stopPropagation(); };
-    dialog.ondrop = dialog.onpaste = event => {
-      const data = event.clipboardData || event.dataTransfer;
-      const image = Array.from(data.files).find(f => f.type.startsWith('image/'));
-      if (event.type === 'paste' && !image) return;
-      event.preventDefault();
-      event.stopPropagation();
-      importFile(image);
-    };
+    controls();
   }
 
-  return {
-    isOpen: () => !!dialog?.open,
-    open(file) {
-      if (!dialog) createDialog();
-      if (!dialog.open) { clear(); dialog.showModal(); }
-      if (file) importFile(file);
-    }
-  };
+  return { open: importFile, hasPhoto: () => !!source, reset, draw, show, owns, readRow, setup };
 })();
+
+// The layout helpers above are also loaded without a page, by the tests.
+if (typeof document !== 'undefined') window.pageOcr.setup();

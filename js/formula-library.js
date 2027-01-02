@@ -164,8 +164,8 @@
       if (category === starred) render();
       else updateStar();
     };
-    const append = element(actions, 'button', 'plain library-append', '문항에 넣기');
-    append.setAttribute('aria-label', name + ' 문항에 넣기');
+    const append = element(actions, 'button', 'plain library-append', '문서에 넣기');
+    append.setAttribute('aria-label', name + ' 시험지 변환 문서에 넣기');
     append.onclick = () => {
       window.insertWorksheetText('$' + latex + '$');
       remember(latex);
