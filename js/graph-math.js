@@ -152,6 +152,34 @@
     return { kind: 'implicit', fn: (x, y) => left.fn(x, y) - right.fn(x, y) };
   }
 
+  // "a < b ≤ c" as its sides and the signs between them, however the signs were typed.
+  function compared(source) {
+    const parts = source
+      .replace(/\\le(?:q|qq)?(?![A-Za-z])|<=|=<|[≦⩽]/g, '≤').replace(/\\ge(?:q|qq)?(?![A-Za-z])|>=|=>|[≧⩾]/g, '≥')
+      .replace(/\\neq?(?![A-Za-z])|!=/g, '≠').replace(/\\lt(?![A-Za-z])/g, '<').replace(/\\gt(?![A-Za-z])/g, '>')
+      .split(/([<>≤≥≠=])/);
+    return { sides: parts.filter((part, k) => k % 2 === 0), signs: parts.filter((part, k) => k % 2) };
+  }
+
+  // A row with an inequality is a region of the plane: the curves that bound it, each left out of the region
+  // where its sign is strict, and a measure that is positive inside the region. Any other row is none: null.
+  function inequality(source) {
+    if (source.length > 180) throw new Error('식을 180자 이내로 입력하세요.');
+    const { sides, signs } = compared(source);
+    if (signs.every(sign => sign === '=')) return null;
+    if (signs.some(sign => sign === '=' || sign === '≠')) throw new Error('부등식은 y > x + 1, x^2 + y^2 <= 4처럼 <, >, <=, >=로 입력하세요.');
+    const made = sides.map(expression);
+    const gaps = signs.map((sign, k) => {
+      const [less, more] = '<≤'.includes(sign) ? [made[k], made[k + 1]] : [made[k + 1], made[k]];
+      return (x, y) => more.fn(x, y) - less.fn(x, y);
+    });
+    return {
+      bounds: signs.map((sign, k) => ({ ...relation(sides[k] + '=' + sides[k + 1]), strict: '<>'.includes(sign) })),
+      // Inside every part of a < b < c: the least of their measures, and no value where one of them has none.
+      measure: gaps.length === 1 ? gaps[0] : (x, y) => gaps.reduce((least, gap) => Math.min(least, gap(x, y)), Infinity)
+    };
+  }
+
   function validRange([left, right, bottom, top]) {
     // Subtracting two large decimal endpoints can round a span of 0.001 down.
     const minimum = .001 - 2 * Number.EPSILON * 100000;
@@ -316,6 +344,55 @@
     return lines;
   }
 
+  // Where measure(x, y) > 0, as polygons in pixel space that fill it together: whole runs of cells, and the
+  // part of each cell the edge cuts through. Where the measure has no value, there is no region.
+  function region(measure, [left, right, bottom, top], { w, h }, cell = 1) {
+    const nx = Math.max(1, Math.ceil(w / cell)), ny = Math.max(1, Math.ceil(h / cell));
+    const dx = w / nx, dy = h / ny, row = nx + 1;
+    const at = (i, j) => measure(left + i * (right - left) / nx, top - j * (top - bottom) / ny);
+    const values = new Float64Array(row * (ny + 1));
+    for (let j = 0; j <= ny; j++) {
+      for (let i = 0; i <= nx; i++) values[j * row + i] = at(i, j);
+    }
+    const shapes = [];
+    for (let j = 0; j < ny; j++) {
+      let run = -1;
+      for (let i = 0; i <= nx; i++) {
+        const k = j * row + i;
+        const corners = i < nx && [[i, j, values[k]], [i + 1, j, values[k + 1]], [i + 1, j + 1, values[k + row + 1]], [i, j + 1, values[k + row]]];
+        const count = corners ? corners.filter(corner => corner[2] > 0).length : 0;
+        if (count === 4) {
+          if (run < 0) run = i;
+          continue;
+        }
+        if (run >= 0) shapes.push([run * dx, j * dy, i * dx, j * dy, i * dx, (j + 1) * dy, run * dx, (j + 1) * dy]);
+        run = -1;
+        if (!count) continue;
+        const shape = [];
+        corners.forEach(([p, q, value], n) => {
+          const [u, v, next] = corners[(n + 1) % 4];
+          if (value > 0) shape.push(p * dx, q * dy);
+          if ((value > 0) === (next > 0)) return;
+          // The edge of the region is where the measure passes zero. Where it stops having a value instead,
+          // as √x does at 0, that place is searched for.
+          let t = value / (value - next);
+          if (!Number.isFinite(t)) {
+            let near = 0, far = 1;
+            for (let step = 0; step < 6; step++) {
+              t = (near + far) / 2;
+              if ((at(p + (u - p) * t, q + (v - q) * t) > 0) === (value > 0)) near = t;
+              else far = t;
+            }
+            t = (near + far) / 2;
+          }
+          shape.push((p + (u - p) * t) * dx, (q + (v - q) * t) * dy);
+        });
+        shapes.push(shape);
+      }
+    }
+    return shapes;
+  }
+
   // |f| keeps growing on the way to x: a vertical asymptote, unlike a jump, a root or the edge of √x.
   function diverges(fn, x, side) {
     const scale = Math.max(1, Math.abs(x));
@@ -407,8 +484,18 @@
 
   // Label source to a small tree: text, scripts, stacked fractions and roots.
   // Names of points and axes keep "/" on the line (m/s); with Korean in them they are plain words.
+  // "5 cm", "12 cm^2", "(kg)": a unit after a number or alone in brackets is upright, a little apart from the number.
+  const unitAfter = /^(.*[^\s,])(?:\s+([cmk]?m|[mk]?g|[mk]?L)|(?<=\d)([cmk]m|[mk]g|[mk]L))(?:\^?([23])|([²³]))?$/;
+  const unitAlone = /^\(([cmk]?m|[mk]?g|[mk]?L)(?:\^?([23])|([²³]))?\)$/;
   function mathParts(source, stack = true) {
     if (/[가-힣]/.test(source)) return [{ text: source.trim() }];
+    const unit = (name, power, raised) => {
+      const index = power || (raised ? String('²³'.indexOf(raised) + 2) : '');
+      return index ? { base: { text: name }, sup: [{ text: index }] } : { text: name };
+    };
+    const alone = source.trim().match(unitAlone), after = source.trim().match(unitAfter);
+    if (alone) return [{ text: '(' }, unit(alone[1], alone[2], alone[3]), { text: ')' }];
+    if (after) return [...mathParts(after[1], stack), { text: '\u2009' }, unit(after[2] || after[3], after[4], after[5])];
     const text = source.replace(/\\(?:left|right)\b|\\[,!;]/g, '').replace(/\\(?:dfrac|tfrac)\b/g, 'frac')
       .replace(/\\times\b/g, '×').replace(/\\cdot\b/g, '·').replace(/\\(?:le|leq)\b/g, '≤').replace(/\\(?:ge|geq)\b/g, '≥')
       .replace(/²/g, '^2').replace(/³/g, '^3');
@@ -573,8 +660,8 @@
   }
 
   const api = {
-    expression, compile, constant, relation, validRange, ticks, piTicks,
-    trace, polylines, contour, asymptotes, crossings, mathParts, layout, withDensity
+    expression, compile, constant, relation, compared, inequality, validRange, ticks, piTicks,
+    trace, polylines, contour, region, asymptotes, crossings, mathParts, layout, withDensity
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.graphMath = api;

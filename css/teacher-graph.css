@@ -28,6 +28,18 @@
   border-radius: 8px;
 }
 #graph-page .graph-presets button:hover { background: var(--tint); color: var(--accent); border-color: #dfacba; }
+/* A coordinate plane, a number line, a chart or a figure: each hides what belongs only to the others. */
+#graph-page[data-mode="plane"] [data-for]:not([data-for~="plane"]),
+#graph-page[data-mode="line"] [data-for]:not([data-for~="line"]),
+#graph-page[data-mode="stat"] [data-for]:not([data-for~="stat"]),
+#graph-page[data-mode="shape"] [data-for]:not([data-for~="shape"]) { display: none !important; }
+#graph-page .graph-examples button[aria-current] { color: var(--accent); border-color: #dfacba; background: var(--tint); }
+#graph-page .panel-label { margin-right: 6px; }
+#graph-page .graph-modes { display: flex; margin-right: auto; border: 1px solid #dfacba; border-radius: 8px; overflow: hidden; }
+#graph-page .graph-presets .graph-modes button { flex: none; border: 0; border-radius: 0; padding-inline: 14px; font-weight: 600; }
+#graph-page .graph-presets .graph-modes button[aria-pressed="true"] { background: var(--accent); color: white; }
+#graph-page .graph-examples { display: flex; flex-wrap: wrap; gap: 8px; flex-basis: 100%; }
+#graph-page:not([data-mode="plane"]) canvas { cursor: default; }
 #graph-page .graph-layout {
   display: grid;
   grid-template-columns: minmax(300px, 36%) minmax(0, 1fr);
@@ -79,6 +91,17 @@
 }
 #graph-page .graph-more input[data-key="label"] { width: 118px; }
 #graph-page .graph-more input[data-key="name"] { width: 72px; }
+#graph-page .graph-more input[data-key="names"] { width: 92px; }
+#graph-page .graph-more input:is([data-key="sides"], [data-key="angles"], [data-key="upper"], [data-key="lower"]) { width: 132px; }
+#graph-page .graph-more input:is([data-key="n"], [data-key="wide"], [data-key="high"]) { width: 44px; }
+#graph-page .graph-main input:is([data-key="angle"], [data-key="n"]) { flex: 0 1 64px; }
+#graph-page :is([data-kind="triangle"], [data-kind="lines"], [data-kind="sector"], [data-kind="solid"]) .graph-main { padding-right: 6px; }
+/* What a field asks for shows only for the figure that uses it. */
+#graph-page [data-kind="lines"]:not(:has([data-key="form"] option[value="parallel"]:checked)) label:has([data-key="lower"]),
+#graph-page [data-kind="sector"]:has([data-key="form"] option[value="chord"]:checked) label:has(:is([data-key="radius"], [data-key="inner"])),
+#graph-page [data-kind="solid"]:not(:has([data-key="form"] option:is([value="prism"], [value="pyramid"], [value="frustum"]):checked)) label:has([data-key="n"]),
+#graph-page [data-kind="solid"]:has([data-key="form"] option[value="sphere"]:checked) label:has(:is([data-key="high"], [data-key="height"])),
+#graph-page [data-kind="solid"]:not(:has([data-key="form"] option:is([value="cone"], [value="conefrustum"]):checked)) label:has([data-key="slant"]) { display: none; }
 #graph-page .graph-more select { height: 28px; }
 #graph-page .graph-more .plain { min-height: 28px; font-size: 12.5px; color: var(--accent); padding-inline: 4px; }
 #graph-page .graph-add { gap: 2px; margin-top: 8px; }
@@ -148,9 +171,8 @@
   #graph-page .graph-editor { border-right: none; border-bottom: 1px solid var(--line); padding-block: 10px 14px; }
   #graph-page .graph-output { padding-block: 10px 16px; position: static; }
   #graph-page .graph-actions .btn { flex: auto; min-height: 38px; }
-  #graph-page .graph-presets { gap: 6px; }
+  #graph-page .graph-presets, #graph-page .graph-examples { gap: 6px; }
   #graph-page .graph-presets button { padding-inline: 9px; }
-  #graph-page .panel-label { flex-basis: 100%; margin-bottom: 5px; }
   #graph-page .graph-row, #graph-page .graph-limits, #graph-page .graph-size { margin-top: 6px; }
   #graph-page .graph-main input { height: 38px; }
   #graph-page input, #graph-page .graph-more input:not([type="checkbox"]), #graph-page .graph-limits input[type="text"] { font-size: 16px; }

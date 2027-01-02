@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const zlib = require("node:zlib");
 const math = require("../js/graph-math");
 const { presets, frame } = require("../js/teacher-graph");
-const { compile, relation, constant, trace, polylines, contour, asymptotes, crossings, ticks, piTicks, validRange, mathParts, layout } = math;
+const { compile, relation, inequality, region, constant, trace, polylines, contour, asymptotes, crossings, ticks, piTicks, validRange, mathParts, layout } = math;
 
 test("school notation, nested fractions and exponent precedence", () => {
   for (const [expr, x, expected] of [
@@ -92,13 +92,24 @@ test("every example draws inside its plot, at any paper size", () => {
       for (const item of items) {
         if (item.kind === "point") assert.ok(Number.isFinite(constant(item.x) + constant(item.y)), title);
         if (item.kind !== "curve") continue;
-        const made = relation(item.text);
-        const lines = made.kind === "function" ? polylines(made.fn, bounds, plot, constant(item.from || "-100000"), constant(item.to || "100000"))
-          : contour(made.fn, bounds, plot);
-        assert.ok(lines.length, title + " " + item.text);
-        for (const [x, y] of lines.flat()) {
-          assert.ok(x >= -1e-9 && x <= plot.w + 1e-9 && y >= -1e-9 && y <= plot.h + 1e-9, title + " " + item.text);
+        for (const made of inequality(item.text)?.bounds ?? [relation(item.text)]) {
+          if (made.kind === "vertical") {
+            assert.ok(made.at >= bounds[0] && made.at <= bounds[1], title + " " + item.text);
+            continue;
+          }
+          const lines = made.kind === "function" ? polylines(made.fn, bounds, plot, constant(item.from || "-100000"), constant(item.to || "100000"))
+            : contour(made.fn, bounds, plot);
+          assert.ok(lines.length, title + " " + item.text);
+          for (const [x, y] of lines.flat()) {
+            assert.ok(x >= -1e-9 && x <= plot.w + 1e-9 && y >= -1e-9 && y <= plot.h + 1e-9, title + " " + item.text);
+          }
         }
+      }
+      // What the inequalities of an example share is there to be seen.
+      const areas = items.filter(item => item.kind === "curve").map(item => inequality(item.text)).filter(Boolean);
+      if (areas.length) {
+        const shapes = region((x, y) => Math.min(...areas.map(area => area.measure(x, y))), bounds, plot);
+        assert.ok(extent(shapes) > plot.w * plot.h / 40, title);
       }
     }
   }
@@ -260,4 +271,83 @@ test("a saved PNG states its print density", () => {
   assert.equal(out.toString("latin1", 37, 41), "pHYs");
   assert.deepEqual([out.readUInt32BE(41), out.readUInt32BE(45), out[49]], [23622, 23622, 1]);
   assert.equal(out.readUInt32BE(50), zlib.crc32(out.subarray(37, 50)));
+});
+
+// The area of polygons that do not overlap.
+function extent(shapes) {
+  return shapes.reduce((sum, shape) => {
+    let twice = 0;
+    for (let k = 0; k < shape.length; k += 2) twice += shape[k] * shape[(k + 3) % shape.length] - shape[(k + 2) % shape.length] * shape[k + 1];
+    return sum + twice / 2;
+  }, 0);
+}
+
+test("an inequality is a region: its bounds, drawn or left out, and a measure of being inside", () => {
+  for (const expr of ["y = x", "x^2 - 2", "x^2 + y^2 = 4", "x = 2"]) assert.equal(inequality(expr), null, expr);
+  const kinds = expr => inequality(expr).bounds.map(bound => bound.kind + (bound.strict ? " open" : ""));
+  assert.deepEqual(kinds("y > x + 1"), ["function open"]);
+  assert.deepEqual(kinds("y <= x^2"), ["function"]);
+  assert.deepEqual(kinds("x^2 - 2 ≥ y"), ["function"]);
+  assert.deepEqual(kinds("x >= 1"), ["vertical"]);
+  assert.deepEqual(kinds("2 < x"), ["vertical open"]);
+  assert.deepEqual(kinds("x^2 + y^2 < 4"), ["implicit open"]);
+  assert.deepEqual(kinds("x + 2y \\le 6"), ["implicit"]);
+  assert.deepEqual(kinds("y =< x"), ["function"]);
+  assert.deepEqual(kinds("1 <= x^2 + y^2 < 4"), ["implicit", "implicit open"]);
+  assert.deepEqual(kinds("-1 < x <= 3"), ["vertical open", "vertical"]);
+  assert.equal(inequality("2 < x").bounds[0].at, 2);
+  assert.equal(inequality("y > x + 1").bounds[0].fn(2), 3);
+  // Positive inside, negative outside, zero on the bound itself, whichever way round it was written.
+  for (const [expr, inside, outside, edge] of [
+    ["y > x + 1", [0, 2], [0, 0], [0, 1]], ["x + 1 < y", [0, 2], [0, 0], [0, 1]], ["y <= x^2", [0, -1], [0, 1], [2, 4]],
+    ["x >= 1", [2, 9], [0, 9], [1, 9]], ["x^2 + y^2 < 4", [1, 1], [2, 2], [0, 2]],
+    ["1 <= x^2 + y^2 < 4", [1.5, 0], [0, 0], [1, 0]], ["1 <= x^2 + y^2 < 4", [0, -1.2], [3, 0], [0, 2]],
+    ["0 < y < x", [2, 1], [2, 3], [2, 2]], ["0 < y < x", [2, 1], [2, -1], [2, 0]]
+  ]) {
+    const { measure } = inequality(expr);
+    assert.ok(measure(...inside) > 0 && measure(...outside) < 0 && measure(...edge) === 0, expr);
+  }
+  // No value where a side has none: outside the region, as the figure shows it.
+  assert.ok(Number.isNaN(inequality("y < sqrt(x)").measure(-1, -5)));
+  assert.ok(Number.isNaN(inequality("0 < y < sqrt(x)").measure(-1, 1)));
+  for (const [expr, reason] of [
+    ["y != x", /<, >, <=, >=/], ["y < x = 2", /<, >, <=, >=/], ["3 > 2", /x나 y/], ["y >", /괄호/], ["< x", /괄호/],
+    ["a < y", /x와 y만/], ["y < " + "1".repeat(180), /180자/], ["y < 1; alert(1)", /괄호/]
+  ]) {
+    assert.throws(() => inequality(expr), reason, expr);
+  }
+});
+
+test("a region is filled by polygons that follow its edge", () => {
+  const plot = { w: 200, h: 120 }, whole = plot.w * plot.h;
+  const filled = (expr, bounds = [-5, 5, -3, 3], cell) => region(inequality(expr).measure, bounds, plot, cell);
+  // 20 pixels to a unit: half the plane, a disc, a ring and a strip have the areas of geometry.
+  assert.ok(Math.abs(extent(filled("y > x/2")) - whole / 2) < 1e-6);
+  assert.ok(Math.abs(extent(filled("x^2 + y^2 <= 4")) - 400 * 4 * Math.PI) < 2);
+  assert.ok(Math.abs(extent(filled("1 <= x^2 + y^2 < 4")) - 400 * 3 * Math.PI) < 3);
+  assert.ok(Math.abs(extent(filled("-1 < x <= 3")) - 80 * 120) < 1e-6);
+  assert.ok(Math.abs(extent(filled("y >= x^2 - 2")) + extent(filled("y < x^2 - 2")) - whole) < 1e-6);
+  // A coarser grid for a large figure loses little.
+  assert.ok(Math.abs(extent(filled("x^2 + y^2 <= 4", undefined, 2.5)) - 400 * 4 * Math.PI) < 8);
+  // Everything is a rectangle to a row of cells; nothing is nothing, and so is a measure without a value.
+  assert.equal(extent(region(() => 1, [-5, 5, -3, 3], plot)), whole);
+  assert.equal(region(() => 1, [-5, 5, -3, 3], plot).length, 120);
+  assert.deepEqual(region(() => -1, [-5, 5, -3, 3], plot), []);
+  assert.deepEqual(region(() => NaN, [-5, 5, -3, 3], plot), []);
+  assert.deepEqual(filled("x^2 + y^2 < -1"), []);
+  // The region stops where a side stops having a value, and at a pole it has an edge like any other.
+  // Under √x from 0 to 4 and down to −3: 16/3 + 12 square units of 25 × 20 pixels.
+  assert.ok(Math.abs(extent(filled("y < sqrt(x)", [-4, 4, -3, 3])) - 500 * (16 / 3 + 12)) < 3);
+  for (const expr of ["y > 1/x", "y < tan(x)", "y > log(x)", "1/(x^2 + y^2) > 1", "y > 2^(100x)"]) {
+    const shapes = filled(expr);
+    assert.ok(shapes.length && extent(shapes) > 0 && extent(shapes) < whole, expr);
+    for (const shape of shapes) {
+      assert.ok(shape.length >= 6, expr);
+      shape.forEach((n, k) => assert.ok(n >= 0 && n <= (k % 2 ? plot.h : plot.w), expr));
+    }
+  }
+  // Two regions share the least of their measures: above the parabola and under the line.
+  const both = ["y > x^2 - 2", "y <= x"].map(expr => inequality(expr).measure);
+  const shared = extent(region((x, y) => Math.min(both[0](x, y), both[1](x, y)), [-4, 4, -3, 4.5], { w: 160, h: 150 }));
+  assert.ok(Math.abs(shared - 4.5 * 400) < 3);
 });
